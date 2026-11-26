@@ -4,19 +4,24 @@ import vm from 'node:vm'
 import { readFileSync } from 'node:fs'
 
 const source = readFileSync(new URL('../public/pagina principal con efecto/flyer-feed.js', import.meta.url), 'utf8')
+const page = readFileSync(new URL('../public/pagina principal con efecto/index.html', import.meta.url), 'utf8')
 const settle = () => new Promise(resolve => setImmediate(resolve))
 const file = (format, version = 3, page = 1) => ({ format, page,
-  name: `flyer-evento-${format}-v${version}.png`,
+  pages: 1, mimeType: 'image/png', name: `flyer-evento-${format}-v${version}.png`,
   image: `/api/flyers/media/flyer-evento-${format}-v${version}-${'a'.repeat(32)}.png` })
+const printFile = (format, version = 3, pages = 1) => ({ format, page: 1, pages, mimeType: 'application/pdf',
+  name: `flyer-evento-${format}-v${version}.pdf`,
+  image: `/api/flyers/media/flyer-evento-${format}-v${version}-${'b'.repeat(32)}.pdf` })
 
 function setup({ deferred = false } = {}) {
   const images = [{ src: 'fallback.png' }, { src: 'fallback.png' }]
   const links = [{ href: 'fallback.png' }, { href: 'fallback.png' }]
-  const wall = { hidden: true }, more = { replaceChildren() {}, append() {} }, events = []
+  const wall = { hidden: true }, more = { replaceChildren() {}, append() {} }, printWrapper = { hidden: true }, events = []
+  const printLinks = ['11x15', 'a4', 'oficio'].map(printFormat => ({ dataset: { printFormat }, hidden: true }))
   let visibility, intersect, requests = 0, payload = { available: true, version: 3, files: [file('historia'), file('muro')] }, fail = false
   const document = { hidden: false,
-    querySelectorAll: selector => selector.startsWith('.invite-thumbnail') ? images : links,
-    querySelector: selector => selector === '#invite-save-wall' ? wall : more,
+    querySelectorAll: selector => selector.startsWith('.invite-thumbnail') ? images : selector === '[data-print-format]' ? printLinks : links,
+    querySelector: selector => selector === '#invite-save-wall' ? wall : selector === '#invite-print-downloads' ? printWrapper : more,
     addEventListener: (_name, fn) => { visibility = fn },
   }
   class Image { set src(_url) { queueMicrotask(() => fail ? this.onerror() : this.onload()) } }
@@ -26,7 +31,7 @@ function setup({ deferred = false } = {}) {
     fetch: async () => { requests++; return { ok: true, json: async () => payload } }, setInterval() {}, queueMicrotask,
   })
   return { images, links, wall, events, refresh: () => visibility(),
-    payload: value => { payload = value }, fail: () => { fail = true }, requests: () => requests,
+    payload: value => { payload = value }, fail: () => { fail = true }, requests: () => requests, printLinks, printWrapper,
     approach: () => intersect([{ isIntersecting: true }]) }
 }
 
@@ -62,4 +67,20 @@ test('untrusted external media cannot replace the invitation', async () => {
   app.refresh(); await settle()
   assert.equal(app.events.length, 1)
   assert.ok(app.images.every(image => image.src === file('historia').image))
+})
+
+test('publishes same-version print PDFs alongside the share image', async () => {
+  const app = setup(); await settle()
+  app.payload({ available: true, version: 4, files: [file('historia', 4), file('muro', 4), file('impresion', 4),
+    printFile('print-11x15', 4), printFile('print-a4', 4), printFile('print-oficio', 4)] })
+  app.refresh(); await settle()
+  assert.equal(app.printLinks.every(link => !link.hidden), true)
+  assert.equal(app.printWrapper.hidden, false)
+  assert.ok(app.printLinks[1].href.includes('print-a4-v4-'))
+  assert.equal(app.printLinks[1].download, 'flyer-evento-print-a4-v4.pdf')
+})
+
+test('the public invite card labels the sharing button and all print formats', () => {
+  assert.match(page, /¡Ayudanos a repartir los flyers!/)
+  for (const label of ['11×15 cm', 'A4 · 2 copias', 'Oficio · 3 copias']) assert.ok(page.includes(label))
 })

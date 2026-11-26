@@ -17,24 +17,27 @@ general. No confiar en los modelos sintéticos que algunas versiones de Hermes
 añaden al catálogo: si falla su consulta por descompresión Brotli, consultar el
 catálogo real con `Accept-Encoding: identity` antes de elegir el modelo.
 
-`compose.py` parte de los dos PNG V2 aprobados. Modifica exclusivamente las
-regiones de sponsors secundarios: historia `(0,1686)-(1080,1842)` y muro
-`(0,1186)-(1080,1288)`. Verifica todos los píxeles fuera de esas regiones antes y
+`compose.py` parte de los PNG V2 aprobados y una plantilla blanca de impresión.
+Modifica exclusivamente las regiones de sponsors secundarios: historia
+`(0,1686)-(1080,1842)`, muro `(0,1186)-(1080,1288)` e impresión
+`(0,1686)-(1080,1842)`. Verifica todos los píxeles fuera de esas regiones antes y
 después de guardar. Mila Club, su tamaño y posición, Pablo, textos y pie se
-conservan exactamente. Los logos mantienen proporción, con hasta siete por fila,
-dos filas por página y continuaciones cuando hay más de catorce secundarios.
+verifican sin cambios contra sus respectivas plantillas. Los logos mantienen proporción,
+con hasta siete por fila, dos filas por página y continuaciones cuando hay más de catorce secundarios.
 Los tres logos originales siempre se incluyen. Los logos nuevos son PNG/JPEG/WebP
 estáticos validados por el panel, hasta 4 MiB y 20 millones de píxeles. El worker
 comprueba firma, tamaño y checksum antes de entregar archivos locales a Hermes;
 Hermes nunca recibe credenciales de la base.
 
-Cada cambio genera `flyer-evento-historia-vN.png` y `flyer-evento-muro-vN.png`
-(sufijo `-pN` si hay continuaciones), conservando versiones anteriores. El primer
+Cada cambio genera `flyer-evento-historia-vN.png`, `flyer-evento-muro-vN.png`,
+una imagen blanca de impresión y tres PDFs (`print-11x15`, `print-a4`,
+`print-oficio`; sufijo `-pN` en las imágenes si hay continuaciones), conservando versiones anteriores. El primer
 par automático es V3. Una constancia JSON se sube **al final**, después de verificar
 las sumas de los archivos. La web sólo publica pares completos y mantiene el
 último correcto ante errores. El worker de sponsors sincroniza también esos
 pares cada cinco minutos; el colgante, vista previa, descarga y compartir usan
-la misma versión. El modal ofrece además descarga para muro y continuaciones.
+la misma versión. En “Ayudanos a repartir los flyers” se publican también los
+tres PDFs de impresión de esa misma versión. El modal ofrece además descarga para muro y continuaciones.
 
 ## Instalación Oracle
 

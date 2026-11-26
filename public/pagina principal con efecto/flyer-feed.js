@@ -1,6 +1,7 @@
 (() => {
   'use strict';
-  const pattern = /^\/api\/flyers\/media\/flyer-evento-(historia|muro)-v([3-9]|[1-9]\d{1,4})(?:-p([1-6]))?-[a-f0-9]{32}\.png$/;
+  const imagePattern = /^\/api\/flyers\/media\/flyer-evento-(historia|muro|impresion)-v([3-9]|[1-9]\d{1,4})(?:-p([1-6]))?-[a-f0-9]{32}\.png$/;
+  const printPattern = /^\/api\/flyers\/media\/flyer-evento-(print-(11x15|a4|oficio))-v([3-9]|[1-9]\d{1,4})-[a-f0-9]{32}\.pdf$/;
   let busy = false;
   let version = 0;
   let active = typeof IntersectionObserver !== 'function';
@@ -18,14 +19,27 @@
       if (!response.ok) return;
       const data = await response.json();
       if (data.available !== true || !Number.isInteger(data.version) || data.version <= version ||
-          !Array.isArray(data.files) || data.files.length > 12 || !data.files.every(file => {
-            const match = typeof file?.image === 'string' && pattern.exec(file.image);
-            return match && match[1] === file.format && Number(match[2]) === data.version &&
-              Number(match[3] || 1) === file.page && typeof file.name === 'string' &&
-              /^flyer-evento-(historia|muro)-v\d+(?:-p[1-6])?\.png$/.test(file.name);
+          !Array.isArray(data.files) || data.files.length > 21 || !data.files.every(file => {
+            if (typeof file?.image !== 'string' || typeof file.name !== 'string') return false;
+            const image = imagePattern.exec(file.image), print = printPattern.exec(file.image);
+            if (image) return image[1] === file.format && Number(image[2]) === data.version &&
+              Number(image[3] || 1) === file.page && file.mimeType === 'image/png' &&
+              file.name === `flyer-evento-${file.format}-v${data.version}${file.pages > 1 ? `-p${file.page}` : ''}.png`;
+            return print && print[1] === file.format && Number(print[3]) === data.version &&
+              file.page === 1 && file.mimeType === 'application/pdf' &&
+              file.name === `flyer-evento-${file.format}-v${data.version}.pdf`;
           })) return;
-      const story = data.files.find(file => file.format === 'historia' && file.page === 1);
-      const wall = data.files.find(file => file.format === 'muro' && file.page === 1);
+      const images = data.files.filter(file => ['historia', 'muro', 'impresion'].includes(file.format));
+      const pages = images[0]?.pages;
+      const imageFormats = images.some(file => file.format === 'impresion') ? ['historia', 'muro', 'impresion'] : ['historia', 'muro'];
+      if (!Number.isInteger(pages) || pages < 1 || pages > 6 || images.length !== pages * imageFormats.length ||
+          !imageFormats.every(format => Array.from({ length: pages }, (_, i) => images.some(file => file.format === format && file.page === i + 1 && file.pages === pages)))) return;
+      const prints = data.files.filter(file => file.format.startsWith('print-'));
+      if ((prints.length !== 0 && prints.length !== 3) || (imageFormats.includes('impresion') && prints.length !== 3) ||
+          !prints.every(file => file.pages === pages) ||
+          !['print-11x15', 'print-a4', 'print-oficio'].every(format => prints.length === 0 || prints.some(file => file.format === format))) return;
+      const story = images.find(file => file.format === 'historia' && file.page === 1);
+      const wall = images.find(file => file.format === 'muro' && file.page === 1);
       if (!story || !wall) return;
       await Promise.all([preload(story.image), preload(wall.image)]);
       document.querySelectorAll('.invite-thumbnail, .invite-preview-stage img').forEach(image => { image.src = story.image; });
@@ -35,13 +49,22 @@
       });
       const wallLink = document.querySelector('#invite-save-wall');
       if (wallLink) { wallLink.href = wall.image; wallLink.download = wall.name; wallLink.hidden = false; }
+      let hasPrintFile = false;
+      for (const link of document.querySelectorAll('[data-print-format]')) {
+        const file = prints.find(item => item.format === `print-${link.dataset.printFormat}`);
+        if (file) { link.href = file.image; link.download = file.name; link.hidden = false; hasPrintFile = true; }
+        else link.hidden = true;
+      }
+      const printActions = document.querySelector('#invite-print-downloads');
+      if (printActions) printActions.hidden = !hasPrintFile;
       const more = document.querySelector('#invite-more-pages');
       if (more) {
         more.replaceChildren();
-        data.files.filter(file => file.page > 1).forEach(file => {
+        images.filter(file => file.page > 1).forEach(file => {
           const link = document.createElement('a');
           link.href = file.image; link.download = file.name;
-          link.textContent = `Descargar ${file.format === 'historia' ? 'historia' : 'muro'} · página ${file.page}`;
+          const label = file.format === 'impresion' ? 'impresión' : file.format === 'historia' ? 'historia' : 'muro';
+          link.textContent = `Descargar ${label} · página ${file.page}`;
           more.append(link, document.createTextNode(' '));
         });
       }

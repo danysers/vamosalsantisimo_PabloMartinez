@@ -7,6 +7,10 @@ import { flyerCacheDir, flyerFolderId, flyerFilename, maxFlyerBytes, validFlyerC
 
 const api = 'https://www.googleapis.com/drive/v3/files'
 const trusted = file => file.owners?.some(owner => sponsorOwnerEmails.includes(owner.emailAddress?.toLowerCase()))
+const mimeType = file => file.mimeType || 'image/png'
+const validMedia = (data, mime) => mime === 'image/png'
+  ? matchesImageSignature(data, mime)
+  : mime === 'application/pdf' && data.subarray(0, 5).toString() === '%PDF-'
 async function drive(url, token, max = 512 * 1024) {
   const response = await fetch(url, { headers: { Authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(30_000) })
   if (!response.ok) throw new Error(`Flyer Drive HTTP ${response.status}`)
@@ -39,7 +43,7 @@ export async function syncFlyers(token, root = flyerCacheDir) {
     if (!validFlyerCommit(commit) || commit.version !== version || commit.job !== candidate.appProperties.vasJob) continue
     const files = commit.files.map(file => ({ ...file, filename: flyerFilename(file) }))
     if (!files.every(file => listed.some(remote => remote.id === file.id && trusted(remote) && remote.name === file.name &&
-      remote.mimeType === 'image/png' && Number(remote.size) === file.size && remote.md5Checksum === file.md5 &&
+      remote.mimeType === mimeType(file) && Number(remote.size) === file.size && remote.md5Checksum === file.md5 &&
       remote.appProperties?.vasType === 'event-flyer' && remote.appProperties?.vasJob === commit.job &&
       remote.appProperties?.vasVersion === String(version)))) continue
     await mkdir(root, { recursive: true, mode: 0o700 })
@@ -47,7 +51,7 @@ export async function syncFlyers(token, root = flyerCacheDir) {
       const target = join(root, file.filename)
       try { if ((await stat(target)).size === file.size) continue } catch { /* new version */ }
       const data = await drive(`${api}/${file.id}?alt=media`, token, maxFlyerBytes)
-      if (data.length !== file.size || !matchesImageSignature(data, 'image/png') ||
+      if (data.length !== file.size || !validMedia(data, mimeType(file)) ||
           createHash('md5').update(data).digest('hex') !== file.md5 ||
           createHash('sha256').update(data).digest('hex') !== file.sha256) throw new Error('Flyer checksum mismatch')
       const temporary = `${target}.${process.pid}.tmp`
@@ -58,7 +62,7 @@ export async function syncFlyers(token, root = flyerCacheDir) {
     const temporary = join(root, `manifest.${process.pid}.tmp`)
     await writeFile(temporary, JSON.stringify(manifest), { mode: 0o600 })
     await rename(temporary, join(root, 'manifest.json'))
-    console.info(`Event flyer cache updated: V${version}, ${files.length} verified images`)
+    console.info(`Event flyer cache updated: V${version}, ${files.length} verified public files`)
     return manifest
   }
   return previous

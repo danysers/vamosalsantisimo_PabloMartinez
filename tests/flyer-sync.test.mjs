@@ -14,6 +14,18 @@ const make = version => ({ schema: 1, version, job: String(version).repeat(64), 
   files: ['historia', 'muro'].map((format, i) => ({ id: `approved_file_${i}`, name: `flyer-evento-${format}-v${version}.png`,
     format, page: 1, pages: 1, size: image.length, md5, sha256 })) })
 
+const pdf = Buffer.from('%PDF-1.4\nprint flyer fixture payload')
+const printMd5 = createHash('md5').update(pdf).digest('hex'), printSha256 = createHash('sha256').update(pdf).digest('hex')
+const makeV2 = version => {
+  const files = ['historia', 'muro', 'impresion'].map((format, i) => ({ id: `approved_image_${i}`, name: `flyer-evento-${format}-v${version}.png`,
+    format, page: 1, pages: 1, size: image.length, mimeType: 'image/png', md5, sha256 }))
+  for (const [i, format] of ['print-11x15', 'print-a4', 'print-oficio'].entries()) files.push({
+    id: `approved_pdf_${i}`, name: `flyer-evento-${format}-v${version}.pdf`, format, page: 1, pages: 1,
+    size: pdf.length, mimeType: 'application/pdf', md5: printMd5, sha256: printSha256,
+  })
+  return { schema: 2, version, job: String(version).repeat(64), generatedAt: 123, files }
+}
+
 test('rejects partial, duplicate, wrong-format and path-injection commits', () => {
   const good = make(3)
   assert.ok(validFlyerCommit(good))
@@ -50,4 +62,32 @@ test('only publishes a complete verified pair; failed next version leaves last g
   commit = make(4); corrupt = true
   await assert.rejects(syncFlyers('test', root), /checksum/)
   assert.equal(JSON.parse(await readFile(join(root, 'manifest.json'))).version, 3)
+})
+
+test('accepts and syncs a complete version with white print PDFs', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'vas-flyer-print-test-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const original = global.fetch
+  t.after(() => { global.fetch = original })
+  const commit = makeV2(4)
+  assert.ok(validFlyerCommit(commit))
+  const payloads = new Map(commit.files.map(file => [file.id, file.mimeType === 'application/pdf' ? pdf : image]))
+  global.fetch = async address => {
+    const url = new URL(address)
+    if (url.searchParams.has('q')) return Response.json({ files: [
+      { id: 'commit_id_12345', name: 'flyers-evento-publicados-v4.json', mimeType: 'application/json', ...owner,
+        appProperties: { vasType: 'event-commit', vasJob: commit.job, vasVersion: '4' } },
+      ...commit.files.map(file => ({ ...file, md5Checksum: file.md5, ...owner,
+        appProperties: { vasType: 'event-flyer', vasJob: commit.job, vasVersion: '4' } })),
+    ] })
+    if (!url.searchParams.has('alt')) return Response.json({ id: url.pathname.split('/').at(-1), mimeType: 'application/vnd.google-apps.folder', ...owner })
+    if (url.pathname.includes('commit_id_')) return Response.json(commit)
+    return new Response(payloads.get(url.pathname.split('/').at(-1)))
+  }
+  const result = await syncFlyers('test', root)
+  assert.equal(result.schema, 2)
+  assert.equal(result.files.length, 6)
+  const printed = result.files.find(file => file.format === 'print-a4')
+  assert.ok(printed.filename.endsWith('.pdf'))
+  assert.deepEqual(await readFile(join(root, printed.filename)), pdf)
 })

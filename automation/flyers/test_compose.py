@@ -11,9 +11,14 @@ class CompositionTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             # 3 fixed + 12 new: two pages in both formats, including a full two-row page.
             files = compose([TEMPLATES / 'assets/alma.png'] * 12, directory, 3)
-            self.assertEqual(len(files), 4)
+            self.assertEqual(len(files), 9)
             for artifact in files:
                 kind = artifact['format']
+                if kind.startswith('print-'):
+                    self.assertEqual(artifact['mime'], 'application/pdf')
+                    self.assertEqual(artifact['pages'], 2)
+                    self.assertTrue((Path(directory) / artifact['name']).read_bytes().startswith(b'%PDF-'))
+                    continue
                 base = Image.open(TEMPLATES / f'evento-v2-{kind}.png').convert('RGB')
                 generated = Image.open(Path(directory) / artifact['name']).convert('RGB')
                 diff = ImageChops.difference(base, generated)
@@ -22,6 +27,8 @@ class CompositionTest(unittest.TestCase):
                 self.assertIsNone(diff.getbbox(), 'Face, figure, Mila, text, footer and all other pixels must be identical')
                 self.assertEqual(artifact['pages'], 2)
                 self.assertEqual(generated.size, base.size)
+            self.assertEqual({item['format'] for item in files if item['format'].startswith('print-')},
+                             {'print-11x15', 'print-a4', 'print-oficio'})
 
     def test_layout_never_overlaps_or_leaves_permitted_region(self):
         for region in REGIONS.values():

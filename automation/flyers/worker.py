@@ -182,13 +182,14 @@ def run():
             properties = {'vasType': 'event-flyer', 'vasJob': job_id, 'vasVersion': str(job['version']),
                           'vasFormat': artifact['format'], 'vasPage': str(artifact['page'])}
             existing = next((f for f in destination if f.get('appProperties') == properties and f.get('md5Checksum') == hashlib.md5(data).hexdigest()), None)
-            uploaded = existing or upload(artifact['name'], data, 'image/png', properties, access)
+            uploaded = existing or upload(artifact['name'], data, artifact.get('mime', 'image/png'), properties, access)
             files.append({'id': uploaded['id'], 'name': artifact['name'], 'format': artifact['format'],
                           'page': artifact['page'], 'pages': artifact['pages'], 'size': len(data),
+                          'mimeType': artifact.get('mime', 'image/png'),
                           'md5': hashlib.md5(data).hexdigest(), 'sha256': artifact['sha256']})
         # Commit is uploaded last: the web never selects a half-uploaded pair.
         access = token()
-        commit = {'schema': 1, 'version': job['version'], 'job': job_id, 'generatedAt': int(time.time()), 'files': files}
+        commit = {'schema': 2, 'version': job['version'], 'job': job_id, 'generatedAt': int(time.time()), 'files': files}
         uploaded = upload(f'flyers-evento-publicados-v{job["version"]}.json', json.dumps(commit).encode(), 'application/json',
                           {'vasType': 'event-commit', 'vasJob': job_id, 'vasVersion': str(job['version'])}, access)
         atomic(state_path, {'published': revision, 'version': job['version'], 'commit': uploaded['id']})

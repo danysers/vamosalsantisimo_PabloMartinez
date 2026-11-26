@@ -1,16 +1,17 @@
-"""Compose secondary sponsors only. Approved V2 artwork is immutable outside ROI."""
+"""Compose approved event variants; artwork is immutable outside sponsor regions."""
 import hashlib
 import json
 import math
 import warnings
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageOps
 
 Image.MAX_IMAGE_PIXELS = 20_000_000
 warnings.simplefilter('error', Image.DecompressionBombWarning)
 TEMPLATES = Path(__file__).resolve().parent / 'templates'
-REGIONS = {'historia': (0, 1686, 1080, 1842), 'muro': (0, 1186, 1080, 1288)}
+REGIONS = {'historia': (0, 1686, 1080, 1842), 'muro': (0, 1186, 1080, 1288),
+           'impresion': (0, 1686, 1080, 1842)}
 BACKGROUNDS = {'alma': 'white', 'cabildo': 'black', 'kalas': '#8a0000'}
 
 
@@ -55,6 +56,44 @@ def assert_protected(base, result, region):
         raise ValueError('Protected artwork changed; publication refused')
 
 
+def print_pages(images, output_dir, version):
+    """Build exact 11x15 cm print cards, 2-up A4, and 3-up Oficio PDFs."""
+    dpi = 300
+    mm = dpi / 25.4
+    card_w, card_h = round(110 * mm), round(150 * mm)
+    art_w, art_h = round(card_h * 9 / 16), card_h
+    specs = {
+        'print-11x15': (110 * mm, 150 * mm, [(0, 0)]),
+        'print-a4': (297 * mm, 210 * mm, [(38.5 * mm, 30 * mm), (148.5 * mm, 30 * mm)]),
+        'print-oficio': (14 * dpi, 8.5 * dpi,
+                         [(12.8 * mm, 32.95 * mm), (122.8 * mm, 32.95 * mm), (232.8 * mm, 32.95 * mm)]),
+    }
+    results = []
+    for fmt, (page_w, page_h, positions) in specs.items():
+        rendered = []
+        for source in images:
+            page = Image.new('RGB', (round(page_w), round(page_h)), 'white')
+            for x, y in positions:
+                x, y = round(x), round(y)
+                art = source.resize((art_w, art_h), Image.Resampling.LANCZOS)
+                page.paste(art, (x + (card_w - art_w) // 2, y))
+                if len(positions) > 1:
+                    draw = ImageDraw.Draw(page)
+                    gap, length = round(1.5 * mm), round(3 * mm)
+                    draw.rectangle((x, y, x + card_w - 1, y + card_h - 1), outline=(174, 174, 174), width=1)
+                    for xx, direction in ((x, -1), (x + card_w - 1, 1)):
+                        for yy, vertical in ((y, -1), (y + card_h - 1, 1)):
+                            draw.line((xx + direction * gap, yy, xx + direction * (gap + length), yy), fill=(46, 46, 46), width=1)
+                            draw.line((xx, yy + vertical * gap, xx, yy + vertical * (gap + length)), fill=(46, 46, 46), width=1)
+            rendered.append(page)
+        name = f'flyer-evento-{fmt}-v{version}.pdf'
+        path = output_dir / name
+        rendered[0].save(path, format='PDF', resolution=dpi, save_all=True, append_images=rendered[1:])
+        results.append({'name': name, 'format': fmt, 'page': 1, 'pages': len(rendered),
+                        'mime': 'application/pdf', 'sha256': digest(path), 'size': path.stat().st_size})
+    return results
+
+
 def compose(logos, output, version):
     if not isinstance(version, int) or not 3 <= version <= 99999 or len(logos) > 80:
         raise ValueError('Invalid composition request')
@@ -70,6 +109,7 @@ def compose(logos, output, version):
     output.mkdir(parents=True, exist_ok=True)
     files = []
     pages = math.ceil(len(all_logos) / 14)
+    page_images = []
     for kind, region in REGIONS.items():
         with Image.open(TEMPLATES / f'evento-v2-{kind}.png') as original:
             base = original.convert('RGB')
@@ -97,6 +137,10 @@ def compose(logos, output, version):
                 assert_protected(base, saved, region)
             files.append({'name': filename, 'format': kind, 'page': page + 1,
                           'pages': pages, 'sha256': digest(path), 'size': path.stat().st_size})
+            if kind == 'impresion':
+                page_images.append(result)
+    # Public print PDFs are deterministic derivatives of the approved white flyer.
+    files.extend(print_pages(page_images, output, version))
     return files
 
 
