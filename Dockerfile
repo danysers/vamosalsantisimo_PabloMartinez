@@ -31,11 +31,14 @@ COPY --from=build /app/lib/sponsor-links.mjs ./lib/
 COPY --from=production-dependencies /app/node_modules ./node_modules
 RUN node scripts/strip-runtime-tools.mjs && mkdir -p .next/cache/traffic-guard && chown -R 65532:65532 .next/cache
 
-# This Debian 13 base already includes the zlib fix from DSA-6613-1.
-FROM gcr.io/distroless/cc-debian13:nonroot@sha256:cb87acc574abe719b6e5c547384defa2f7b1f24af9605d3f618cf852495d8be2
+# Node bundles OpenSSL; do not ship unused system libssl (the app does not call
+# QUIC APIs). Keep only the C++ runtimes needed by Node/native modules.
+FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:4006ac92504be607b70de01d1f64f38288c69fcd8faa820f6d3aed266ea32ac5
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 COPY --from=runtime-files /usr/local/bin/node /usr/local/bin/node
+COPY --from=runtime-files /usr/lib/aarch64-linux-gnu/libgcc_s.so.1 /usr/lib/aarch64-linux-gnu/libgcc_s.so.1
+COPY --from=runtime-files /usr/lib/aarch64-linux-gnu/libstdc++.so.6* /usr/lib/aarch64-linux-gnu/
 COPY --from=runtime-files /app /app
 USER 65532:65532
 EXPOSE 3000
