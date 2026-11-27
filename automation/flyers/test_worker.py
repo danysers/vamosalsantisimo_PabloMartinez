@@ -47,7 +47,12 @@ class WorkerTest(unittest.TestCase):
                 worker.run()
                 self.assertEqual(calls, [3, 4], 'retry reuses render receipt and reserved version')
                 v4 = [file for file in destination if file['appProperties'].get('vasVersion') == '4']
-                self.assertEqual(len(v4), 3, 'no duplicate image after interrupted upload')
+                flyers = [file for file in v4 if file['appProperties'].get('vasType') == 'event-flyer']
+                commits = [file for file in v4 if file['appProperties'].get('vasType') == 'event-commit']
+                formats = [(file['appProperties']['vasFormat'], file['appProperties']['vasPage']) for file in flyers]
+                self.assertEqual(len(flyers), 6, 'retry must not duplicate the 3 PNGs and 3 printable PDFs')
+                self.assertEqual(len(set(formats)), 6, 'each format/page pair must be uploaded only once')
+                self.assertEqual(len(commits), 1, 'the version must have exactly one final commit marker')
                 source.clear()
                 worker.run()
                 self.assertEqual(calls, [3, 4, 5], 'removing sponsor and restoring old list creates a new version')
