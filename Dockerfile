@@ -32,13 +32,21 @@ COPY --from=production-dependencies /app/node_modules ./node_modules
 RUN node scripts/strip-runtime-tools.mjs && mkdir -p .next/cache/traffic-guard && chown -R 65532:65532 .next/cache
 
 # Node bundles OpenSSL; do not ship unused system libssl (the app does not call
-# QUIC APIs). Keep only the C++ runtimes needed by Node/native modules.
+# QUIC APIs). Keep the patched compression libraries and C++ runtimes needed by
+# Node/native modules, with their package records for image scanning.
+FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS cc-runtime
 FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:4006ac92504be607b70de01d1f64f38288c69fcd8faa820f6d3aed266ea32ac5
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 COPY --from=runtime-files /usr/local/bin/node /usr/local/bin/node
-COPY --from=runtime-files /usr/lib/aarch64-linux-gnu/libgcc_s.so.1 /usr/lib/aarch64-linux-gnu/libgcc_s.so.1
-COPY --from=runtime-files /usr/lib/aarch64-linux-gnu/libstdc++.so.6* /usr/lib/aarch64-linux-gnu/
+COPY --from=cc-runtime /usr/lib/aarch64-linux-gnu/libgcc_s.so.1 /usr/lib/aarch64-linux-gnu/libgcc_s.so.1
+COPY --from=cc-runtime /usr/lib/aarch64-linux-gnu/libstdc++.so.6* /usr/lib/aarch64-linux-gnu/
+COPY --from=cc-runtime /usr/lib/aarch64-linux-gnu/libz.so.1* /usr/lib/aarch64-linux-gnu/
+COPY --from=cc-runtime /usr/lib/aarch64-linux-gnu/libzstd.so.1* /usr/lib/aarch64-linux-gnu/
+COPY --from=cc-runtime /var/lib/dpkg/status.d/libgcc-s1 /var/lib/dpkg/status.d/libgcc-s1
+COPY --from=cc-runtime /var/lib/dpkg/status.d/libstdc++6 /var/lib/dpkg/status.d/libstdc++6
+COPY --from=cc-runtime /var/lib/dpkg/status.d/zlib1g /var/lib/dpkg/status.d/zlib1g
+COPY --from=cc-runtime /var/lib/dpkg/status.d/libzstd1 /var/lib/dpkg/status.d/libzstd1
 COPY --from=runtime-files /app /app
 USER 65532:65532
 EXPOSE 3000
