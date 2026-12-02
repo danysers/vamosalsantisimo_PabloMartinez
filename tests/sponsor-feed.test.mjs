@@ -9,9 +9,18 @@ const sponsor = (version, name = 'Marca de prueba') => ({ id: 'sponsor_test_2026
   image: `/api/sponsors/media/sponsor_test_2026-${version.repeat(32)}.png` })
 
 test('Drive gallery adds a logo, updates a replaced Drive image and removes it without changing original brands', async () => {
+  const gridEvents = new Map()
   class Element {
-    constructor(tag) { this.tag = tag; this.children = []; this.dataset = {}; this.classList = { toggle() {} } }
+    constructor(tag) {
+      this.tag = tag; this.children = []; this.dataset = {}
+      this.classList = { toggle() {}, contains: value => this.className?.split(' ').includes(value) }
+      this.style = new Map()
+      this.style.setProperty = this.style.set.bind(this.style)
+      this.style.removeProperty = this.style.delete.bind(this.style)
+    }
     get tagName() { return this.tag.toUpperCase() }
+    get parentElement() { return this.parent }
+    addEventListener(type, callback) { gridEvents.set(type, callback) }
     get firstChild() { return this.children[0] }
     append(child) { if (child.parent) child.parent.children = child.parent.children.filter(c => c !== child); child.parent = this; this.children.push(child) }
     querySelector(tag) { return this.children.find(child => tag.startsWith('.') ? child.className?.split(' ').includes(tag.slice(1)) : child.tag === tag) || this.children.map(child => child.querySelector(tag)).find(Boolean) }
@@ -24,11 +33,13 @@ test('Drive gallery adds a logo, updates a replaced Drive image and removes it w
   }
   const grid = new Element('ul'), original = new Element('li'), events = new Map(), requests = []
   grid.append(original)
-  const baseParent = new Element('section'), base = new Element('a'); base.className='brand-card'; base.dataset.brandName = 'Mila Club'; base.href = 'https://www.instagram.com/milaclub.ar/'; baseParent.append(base)
+  const baseParent = new Element('section'), base = new Element('a'); base.className='brand-card'; base.dataset.brandName = 'Mila Club'; base.dataset.legacyKey = 'mila-club'; base.href = 'https://www.instagram.com/milaclub.ar/'; baseParent.append(base)
+  const pink = Uint8ClampedArray.from({ length: 48 * 48 * 4 }, (_, index) => [212, 4, 70, 255][index % 4])
   let result = { available: true, sponsors: [sponsor('a')] }, refresh
   runInNewContext(source, {
     URL,
-    document: { hidden: false, querySelector: () => grid, querySelectorAll: () => [base], createElement: tag => new Element(tag),
+    document: { hidden: false, querySelector: () => grid, querySelectorAll: () => [base],
+      createElement: tag => tag === 'canvas' ? { getContext: () => ({ clearRect() {}, drawImage() {}, getImageData: () => ({ data: pink }) }) } : new Element(tag),
       addEventListener: (type, callback) => events.set(type, callback) },
     fetch: async path => { requests.push(path); return { ok: true, json: async () => result } },
     setInterval: callback => { refresh = callback },
@@ -40,6 +51,12 @@ test('Drive gallery adds a logo, updates a replaced Drive image and removes it w
   assert.equal(image.src, sponsor('a').image)
   assert.equal(image.alt, 'Marca de prueba')
   assert.equal(logo.querySelector('a'), undefined, 'logos without a URL are cards, not uncrawlable anchors')
+  image.naturalWidth = 270
+  gridEvents.get('load')({ target: image })
+  assert.equal(logo.style.get('--sampled-brand-surface'), 'rgb(212, 4, 70)')
+  pink.fill(0)
+  gridEvents.get('load')({ target: image })
+  assert.equal(logo.style.get('--sampled-brand-surface'), undefined, 'transparent artwork uses the default surface')
 
   result = { available: true, sponsors: [{ ...sponsor('a'), href: 'https://instagram.com/marca/' }] }
   await refresh(); await settle()
@@ -75,6 +92,11 @@ test('Drive gallery adds a logo, updates a replaced Drive image and removes it w
   result.links = []
   await refresh(); await settle()
   assert.equal(baseParent.querySelector('a').href, 'https://www.instagram.com/milaclub.ar/', 'removing a TXT entry restores the original default')
+
+  result.sponsors.push({ ...sponsor('d', 'Mila Club renovado'), id: 'sponsor_mila_reused', legacyKey: 'mila-club', href: null })
+  await refresh(); await settle()
+  assert.equal(grid.children.length, 2, 'registering a legacy logo under a new name does not add a second card')
+  assert.equal(baseParent.querySelector('a'), undefined, 'registered brands can explicitly remove a link')
 
   result = { available: false, sponsors: [] }
   events.get('visibilitychange')(); await settle()

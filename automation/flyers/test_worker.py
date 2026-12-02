@@ -76,7 +76,7 @@ class WorkerTest(unittest.TestCase):
         source, history = worker.ordered_sponsors(worker.with_approved_legacy([loly, loly], manifest), manifest, [])
         self.assertEqual([f['name'] for f in source][:4], ['Loly Love', 'Alma Verde', 'Cabildo', 'Mila Club'])
         self.assertEqual(len(source), 7)
-        replacement = {'id': 'panel-alma', 'name': 'Paseo Alma Verde', 'md5Checksum': 'b' * 32}
+        replacement = {'id': 'panel-alma', 'name': 'Alma Verde Paseo', 'legacyKey': 'alma-verde', 'md5Checksum': 'b' * 32}
         new = {'id': 'panel-new', 'name': 'Aardvark', 'md5Checksum': 'c' * 32}
         source, updated = worker.ordered_sponsors(worker.with_approved_legacy([new, replacement, loly], manifest), manifest, history)
         self.assertEqual(source[1]['id'], replacement['id'])

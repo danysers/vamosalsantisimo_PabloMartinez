@@ -1,24 +1,31 @@
 import { readSponsorForm, SponsorUploadError } from '../../../../../lib/sponsor-upload.mjs'
 import { allowPublicOperation, tooManyRequests } from '../../../../../lib/request-rate-limit'
 import { createHash, randomUUID } from 'node:crypto'
-import { and, eq, sql } from 'drizzle-orm'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { and, eq, or, sql } from 'drizzle-orm'
 import { NextRequest } from 'next/server'
 import { authorizeOperator, privateReply } from '../../../../../lib/admin-api'
 import { getDb } from '../../../../../lib/db'
 import { normalizeSponsorFields, sponsorLogoFilename, validateSponsorLogo } from '../../../../../lib/sponsor-admin.mjs'
+import { matchOriginalSponsor, originalSponsors } from '../../../../../lib/sponsor-catalog.mjs'
 import { driveAccessToken, SponsorDriveError, trashSponsorLogo, uploadSponsorLogo } from '../../../../../lib/sponsor-drive-upload.mjs'
 import { auditLog, events, workshopSponsors } from '../../../../../lib/schema'
 
 export const runtime = 'nodejs'
 
-async function readLogo(form: FormData) {
+async function readLogo(form: FormData, original?: (typeof originalSponsors)[number]) {
   const candidate = form.get('logo')
-  if (candidate === null || (candidate instanceof File && candidate.size === 0 && !candidate.name)) return { empty: true as const }
+  if (candidate === null || (candidate instanceof File && candidate.size === 0 && !candidate.name)) {
+    if (!original) return { error: 'El logo es obligatorio.' }
+    const bytes = await readFile(join(process.cwd(), 'public', original.image.slice(1)))
+    return validateSponsorLogo('', bytes)
+  }
   if (!(candidate instanceof File)) return { error: 'Adjuntá un archivo de imagen válido.' as const }
   const bytes = Buffer.from(await candidate.arrayBuffer())
   const checked = await validateSponsorLogo(candidate.type, bytes)
   if ('error' in checked) return { error: checked.error }
-  return { empty: false as const, ...checked }
+  return checked
 }
 
 async function eventIdForSlug(eventSlug: string) {
@@ -40,15 +47,22 @@ export async function POST(request: NextRequest) {
     const parsed = normalizeSponsorFields({ brandName: form.get('brandName'), ownerName: form.get('ownerName'), websiteUrl: form.get('websiteUrl'),
       phone: form.get('phone'), email: form.get('email'), announcement: form.get('announcement') })
     if ('error' in parsed) return privateReply({ error: parsed.error }, 400)
-    const logo = await readLogo(form)
+    const legacyKey = form.get('legacyKey')
+    const selectedOriginal = originalSponsors.find(entry => entry.key === legacyKey)
+    const matchingName = matchOriginalSponsor(parsed.value.brandName, null)
+    if (legacyKey && (!selectedOriginal || (matchingName && matchingName !== selectedOriginal))) {
+      return privateReply({ error: 'Revisá qué marca de la web querés vincular.' }, 400)
+    }
+    const original = selectedOriginal || matchingName
+    const logo = await readLogo(form, selectedOriginal)
     if ('error' in logo) return privateReply({ error: logo.error }, 400)
-    if (logo.empty) return privateReply({ error: 'El logo es obligatorio.' }, 400)
 
     const eventId = await eventIdForSlug(access.eventSlug)
     if (!eventId) return privateReply({ error: 'No se encontró el evento configurado.' }, 503)
     const db = getDb()
+    const sameName = sql`lower(trim(${workshopSponsors.brandName})) = lower(trim(${parsed.value.brandName}))`
     const duplicate = await db.select({ id: workshopSponsors.id }).from(workshopSponsors).where(and(
-      eq(workshopSponsors.eventId, eventId), sql`lower(trim(${workshopSponsors.brandName})) = lower(trim(${parsed.value.brandName}))`)).limit(1)
+      eq(workshopSponsors.eventId, eventId), original ? or(sameName, eq(workshopSponsors.legacyKey, original.key)) : sameName)).limit(1)
     if (duplicate.length) return privateReply({ error: 'Ya existe un sponsor con ese nombre de marca.' }, 409)
 
     const driveToken = await driveAccessToken()
@@ -59,7 +73,7 @@ export async function POST(request: NextRequest) {
     uploadedFileId = driveFile.id
 
     const sponsor = await db.transaction(async (tx) => {
-      const [created] = await tx.insert(workshopSponsors).values({ eventId, ...parsed.value,
+      const [created] = await tx.insert(workshopSponsors).values({ eventId, legacyKey: original?.key, ...parsed.value,
         logoDriveFileId: driveFile.id, logoFilename: driveFile.name, logoMimeType: driveFile.mimeType,
         logoSizeBytes: driveFile.sizeBytes, logoDataBase64: logo.bytes.toString('base64'),
         logoChecksum: createHash('md5').update(logo.bytes).digest('hex'),

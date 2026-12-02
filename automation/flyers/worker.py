@@ -93,7 +93,7 @@ def panel_sponsors():
         if file.get('source') != expected:
             raise ValueError('Panel sponsor source mismatch')
         result.append({key: file[key] for key in
-                       ('id', 'name', 'mimeType', 'size', 'md5Checksum', 'source', 'sortOrder', 'displayOrder')
+                       ('id', 'name', 'mimeType', 'size', 'md5Checksum', 'source', 'sortOrder', 'displayOrder', 'legacyKey')
                        if key in file})
     return result
 
@@ -131,10 +131,16 @@ def approved_tile(file, manifest):
 
 def with_approved_legacy(source, manifest):
     """Only grandfathered kit brands supplement a healthy panel response."""
-    active_names = {sponsor_slug(file.get('name', '')) for file in source}
     existing = set(manifest['approvedLegacyTiles'])
-    named = [{**file, 'orderKey': 'legacy-' + slug} if (slug := sponsor_slug(file.get('name', ''))) in existing
-             else file for file in source]
+    active_names = set()
+    named = []
+    for file in source:
+        key = file.get('legacyKey')
+        slug = key if isinstance(key, str) and key in existing else sponsor_slug(file.get('name', ''))
+        if slug in existing:
+            active_names.add(slug)
+            file = {**file, 'orderKey': 'legacy-' + slug}
+        named.append(file)
     for entry in manifest['defaultOrder']:
         slug = entry['id']
         if slug in existing and slug not in active_names:
