@@ -1,0 +1,211 @@
+{
+  "schemaVersion": 1,
+  "horizontalGap": 8,
+  "twoRowMax": 18,
+  "threeRowMax": 27,
+  "threeRowMinColumns": 6,
+  "firstPageMode": "auto",
+  "defaultOrder": [
+    {
+      "id": "loly-love",
+      "name": "Loly Love"
+    },
+    {
+      "id": "alma-verde",
+      "name": "Alma Verde"
+    },
+    {
+      "id": "cabildo",
+      "name": "Cabildo"
+    },
+    {
+      "id": "mila-club",
+      "name": "Mila Club"
+    },
+    {
+      "id": "las-kalas",
+      "name": "Las Kalas"
+    },
+    {
+      "id": "jose-motos",
+      "name": "José Motos"
+    },
+    {
+      "id": "tia-tuti-disfraces",
+      "name": "Tía Tuti Disfraces"
+    },
+    {
+      "id": "enjoy-ambientaciones",
+      "name": "Enjoy Ambientaciones"
+    },
+    {
+      "id": "block-streetwear",
+      "name": "Block Streetwear"
+    },
+    {
+      "id": "credicentro",
+      "name": "CrediCentro"
+    },
+    {
+      "id": "malcom",
+      "name": "MALCOM"
+    },
+    {
+      "id": "carniceria-el-huracan",
+      "name": "Carnicería El Huracán"
+    },
+    {
+      "id": "odones",
+      "name": "odones"
+    },
+    {
+      "id": "barba-roja",
+      "name": "Barba Roja"
+    },
+    {
+      "id": "talita-kum",
+      "name": "Talita Kum"
+    },
+    {
+      "id": "frida-estetica-integral",
+      "name": "Frida Estética Integral"
+    },
+    {
+      "id": "cocomelon",
+      "name": "CocoMelón"
+    }
+  ],
+  "variants": {
+    "historia-2": {
+      "size": [
+        1080,
+        1920
+      ],
+      "tile": [
+        106,
+        70
+      ],
+      "rows": [
+        1601,
+        1679
+      ],
+      "columns": 9,
+      "template": "plantillas/base-historia-2.png",
+      "sha256": "02da645160adbbcb7d24c6e35e4a5d482a4e2eaa7b3fecc35af54bdde25e3473",
+      "referencePixelSha256": "95ae1362c5e929d3c08b5f45cd5b064b9af968ddd2c5bd0a88531ce9947d8fa4"
+    },
+    "muro-2": {
+      "size": [
+        1080,
+        1350
+      ],
+      "tile": [
+        106,
+        60
+      ],
+      "rows": [
+        1118,
+        1186
+      ],
+      "columns": 9,
+      "template": "plantillas/base-muro-2.png",
+      "sha256": "80dcc2f53dad9f06b73138ab06249345810a7cf55d3066ad98110a6b6cf67ae0",
+      "referencePixelSha256": "dedd75984eba2ab33b73a6c324ace4dfb9b46a2c706378a17c8884b6a6e662ae"
+    },
+    "historia-3": {
+      "size": [
+        1080,
+        1920
+      ],
+      "tile": [
+        106,
+        70
+      ],
+      "rows": [
+        1580,
+        1658,
+        1736
+      ],
+      "referenceColumns": 6,
+      "template": "plantillas/base-historia-3.png",
+      "sha256": "fd89c76df9b042c368308fc9d8251e59832cd768e8487871181fcbc9367f683a",
+      "referencePixelSha256": "eb9a32108e4e0b65e80b67042bbabe885e1b9c4adf46fcc89fc5c1f74d65d2a5"
+    },
+    "muro-3": {
+      "size": [
+        1080,
+        1350
+      ],
+      "tile": [
+        106,
+        60
+      ],
+      "rows": [
+        1090,
+        1158,
+        1226
+      ],
+      "referenceColumns": 6,
+      "template": "plantillas/base-muro-3.png",
+      "sha256": "ae32c6b5c6ab6496373cff872eecae44da8b210d46149a1514283206c77fcb14",
+      "referencePixelSha256": "0966c7d2156d3b3fbcdacc88eb776e3431d10075d6fbcf83a9b406bac82f0a6c"
+    }
+  },
+  "renderRevision": "evento-2026-12-02-v27",
+  "approvedLegacyTiles": ["alma-verde", "cabildo", "mila-club", "las-kalas", "jose-motos", "malcom"],
+  "approvedPanelLogos": {
+    "97bfbba0-7e05-42e9-a96c-0554726cfdde": {
+      "tile": "carniceria-el-huracan",
+      "md5": "42eecb6e0a8ebfd535b927ff2dd7aae5"
+    },
+    "4a0139fe-d18f-4567-abfb-c904466f6659": {
+      "tile": "odones",
+      "md5": "37c1a92cca114497e2c87860efa2a459"
+    },
+    "f3d72805-f7e7-4f44-bedc-841da08815ee": {
+      "tile": "cocomelon",
+      "md5": "43121437c0f81c481d98ea2652504d46"
+    },
+    "bcb65ad8-2799-41b1-b24c-5c5175605447": {
+      "tile": "loly-love",
+      "md5": "eb85bda4eaa82a98400740c1d601d88b"
+    },
+    "be7c9751-6fe2-4cee-bbdc-0fd39e5f956e": {
+      "tile": "tia-tuti-disfraces",
+      "md5": "88b0d4e2eeb8ba23c6b9839f01a2b25b"
+    },
+    "8ee59429-2fc5-4b2b-9f7d-2b908d430a2b": {
+      "tile": "credicentro",
+      "md5": "4ef606a357717980a6ec4ffa975dedb5"
+    },
+    "9cfd71a5-fc87-4ce8-b320-2da3014c85be": {
+      "tile": "barba-roja",
+      "md5": "742335577433d88f884b3fafcae9163d"
+    },
+    "74e0362a-80ff-4376-91a7-3588e86689a9": {
+      "tile": "block-streetwear",
+      "md5": "da0bd777b61589f0c16536eb3caaff5d"
+    },
+    "d914fbee-6bfe-41a3-ad0e-4b611a3a0095": {
+      "tile": "talita-kum",
+      "md5": "c81825142d0d74e0c4ccae718795db5c"
+    },
+    "5be031a4-e18d-4fe9-9e8c-d706bdeefe1a": {
+      "tile": "enjoy-ambientaciones",
+      "md5": "4504b47f4faf6ca7674f454201b13e2e"
+    },
+    "90898899-20ab-46a9-a8f9-b6a2678d80cb": {
+      "tile": "frida-estetica-integral",
+      "md5": "553cb42f14393c658c493b6260a14590"
+    }
+  },
+  "backgrounds": {
+    "alma-verde": "#ffffff",
+    "cabildo": "#000000",
+    "mila-club": "#000000",
+    "las-kalas": "#8a0000",
+    "malcom": "#000000",
+    "block-streetwear": "#000000",
+    "talita-kum": "#8ed1f5"
+  }
+}

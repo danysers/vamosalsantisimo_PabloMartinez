@@ -1,7 +1,9 @@
-"""Compose approved event variants; artwork is immutable outside sponsor regions."""
+"""Render approved bases with one aligned slot per active panel sponsor."""
 import hashlib
 import json
 import math
+import re
+import unicodedata
 import warnings
 from pathlib import Path
 
@@ -10,13 +12,25 @@ from PIL import Image, ImageChops, ImageDraw, ImageOps
 Image.MAX_IMAGE_PIXELS = 20_000_000
 warnings.simplefilter('error', Image.DecompressionBombWarning)
 TEMPLATES = Path(__file__).resolve().parent / 'templates'
-REGIONS = {'historia': (0, 1686, 1080, 1842), 'muro': (0, 1186, 1080, 1288),
-           'impresion': (0, 1686, 1080, 1842)}
-BACKGROUNDS = {'alma': 'white', 'cabildo': 'black', 'kalas': '#8a0000'}
+MANIFEST = TEMPLATES / 'plantillas.json'
+PINS = TEMPLATES / 'protected-sha256.json'
+PRINT_TEMPLATE = 'evento-v2-impresion.png'
+MAX_PANEL_SPONSORS = 80
 
 
 def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def sponsor_slug(name):
+    normalized = unicodedata.normalize('NFKD', name.casefold()).encode('ascii', 'ignore').decode()
+    slug = re.sub(r'[^a-z0-9]+', '-', normalized).strip('-')
+    return {'paseo-alma-verde': 'alma-verde', 'cabildo-casual-bar': 'cabildo',
+            'las-kalas-rental-suites': 'las-kalas'}.get(slug, slug)
+
+
+def read_manifest():
+    return json.loads(MANIFEST.read_text(encoding='utf-8'))
 
 
 def load_logo(path):
@@ -26,34 +40,54 @@ def load_logo(path):
         if source.width < 1 or source.height < 1 or source.width * source.height > Image.MAX_IMAGE_PIXELS:
             raise ValueError('Sponsor dimensions exceed limit')
         image = ImageOps.exif_transpose(source).convert('RGBA')
-        image.thumbnail((138, 75), Image.Resampling.LANCZOS)
+        image.thumbnail((106, 70), Image.Resampling.LANCZOS)
         return image
 
 
-def layout(count, region):
-    """Fill available width; at most seven per row and fourteen per page."""
-    if not 1 <= count <= 14:
-        raise ValueError('Invalid page count')
-    _, top, width, bottom = region
-    rows = math.ceil(count / 7)
-    height = min(75, (bottom - top - 8 * (rows - 1)) // rows)
-    box_width = min(138, (width - 128 - 16 * 6) // 7)
-    start_y = top + ((bottom - top) - rows * height - (rows - 1) * 8) // 2
-    boxes = []
-    for row in range(rows):
-        n = min(7, count - row * 7)
-        gap = (width - 128 - n * box_width) / (n - 1) if n > 1 else 0
-        for col in range(n):
-            x = round(64 + col * (box_width + gap)) if n > 1 else (width - box_width) // 2
-            boxes.append((x, start_y + row * (height + 8), box_width, height))
-    return boxes
+def page_grid(manifest, count, mode='auto'):
+    if mode not in ('auto', 'three') or not 0 <= count <= manifest['threeRowMax']:
+        raise ValueError('Invalid layout request')
+    if mode == 'three' or count > manifest['twoRowMax']:
+        return 3, max(manifest['threeRowMinColumns'], math.ceil(count / 3))
+    return 2, manifest['variants']['historia-2']['columns']
 
 
-def assert_protected(base, result, region):
-    diff = ImageChops.difference(base.convert('RGB'), result.convert('RGB'))
-    diff.paste((0, 0, 0), region)
-    if diff.getbbox() is not None:
+def layout(count, variant, columns, gap):
+    w, h = variant['tile']
+    rows = variant['rows']
+    if count > len(rows) * columns:
+        raise ValueError('Sponsor grid is too small')
+    start = (variant['size'][0] - columns * w - (columns - 1) * gap) // 2
+    return [(start + (i % columns) * (w + gap), rows[i // columns], w, h) for i in range(count)]
+
+
+def assert_protected(base, result, boxes):
+    if result.size != base.size:
+        raise ValueError('Artwork size changed')
+    diff = ImageChops.difference(base, result.convert(base.mode))
+    for x, y, w, h in boxes:
+        diff.paste((0,) * len(base.getbands()), (x, y, x + w, y + h))
+    if diff.getbbox(alpha_only=False) is not None:
         raise ValueError('Protected artwork changed; publication refused')
+
+
+def pinned_image(relative, pins, size=None):
+    path = TEMPLATES / relative
+    if digest(path) != pins[relative]:
+        raise ValueError(f'Approved template or tile checksum changed: {relative}')
+    with Image.open(path) as image:
+        if size and image.size != tuple(size):
+            raise ValueError('Approved artwork dimensions changed')
+        return image.convert('RGBA')
+
+
+def print_base(pins):
+    base = pinned_image(PRINT_TEMPLATE, pins, (1080, 1920))
+    # The old white base contains a large Mila logo. Only replace that rectangle
+    # with the same white background; the new grid includes the active logo once.
+    for y in range(1580, 1681):
+        base.paste(base.getpixel((30, y)), (342, y, 738, y + 1))
+    return base
 
 
 def print_pages(images, output_dir, version):
@@ -94,51 +128,55 @@ def print_pages(images, output_dir, version):
     return results
 
 
-def compose(logos, output, version):
-    if not isinstance(version, int) or not 3 <= version <= 99999 or len(logos) > 80:
+def compose(logos, output, version, mode=None):
+    manifest = read_manifest()
+    if not isinstance(version, int) or not 3 <= version <= 99999 or len(logos) > MAX_PANEL_SPONSORS + len(manifest['approvedLegacyTiles']):
         raise ValueError('Invalid composition request')
-    # Originals are pinned independently of the guide: no accidental template replacement.
-    pins = json.loads((TEMPLATES / 'protected-sha256.json').read_text())
-    for filename, expected in pins.items():
-        if digest(TEMPLATES / filename) != expected:
-            raise ValueError('Approved template checksum changed')
-    all_logos = [(load_logo(TEMPLATES / 'assets' / f'{key}.png'), BACKGROUNDS[key])
-                 for key in ('alma', 'cabildo', 'kalas')]
-    all_logos += [(load_logo(path), None) for path in logos]
+    pins = json.loads(PINS.read_text(encoding='utf-8'))
+    mode = mode or manifest['firstPageMode']
+    allowed_tiles = {entry['id'] for entry in manifest['defaultOrder']}
+    logo_images = [(item, load_logo(item['path'])) for item in logos]
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     files = []
-    pages = math.ceil(len(all_logos) / 14)
+    capacity = manifest['threeRowMax']
+    pages = max(1, math.ceil(len(logo_images) / capacity))
     page_images = []
-    for kind, region in REGIONS.items():
-        with Image.open(TEMPLATES / f'evento-v2-{kind}.png') as original:
-            base = original.convert('RGB')
-        for page in range(pages):
+    for page in range(pages):
+        group = logo_images[page * capacity:(page + 1) * capacity]
+        rows, columns = page_grid(manifest, len(group), mode if page == 0 else 'auto')
+        for kind in ('historia', 'muro', 'impresion'):
+            variant = manifest['variants'][f'{"historia" if kind == "impresion" else kind}-{rows}']
+            template = PRINT_TEMPLATE if kind == 'impresion' else variant['template']
+            if kind != 'impresion' and variant['sha256'] != pins[template]:
+                raise ValueError('Template pins disagree')
+            base = print_base(pins) if kind == 'impresion' else pinned_image(template, pins, variant['size'])
             result = base.copy()
-            # Interpolate clean background rows inside the permitted sponsor area only.
-            x0, y0, x1, y1 = region
-            upper = base.crop((x0, y0, x1, y0 + 1))
-            lower = base.crop((x0, y1 - 1, x1, y1))
-            for y in range(y0, y1):
-                result.paste(Image.blend(upper, lower, (y-y0) / max(1, y1-y0-1)), (x0, y))
-            group = all_logos[page * 14:(page + 1) * 14]
-            for (logo, background), (x, y, w, h) in zip(group, layout(len(group), region)):
-                tile = Image.new('RGBA', (w, h), background or (0, 0, 0, 0))
-                contained = ImageOps.contain(logo, (w, h), Image.Resampling.LANCZOS)
-                tile.alpha_composite(contained, ((w-contained.width)//2, (h-contained.height)//2))
-                result.paste(tile, (x, y), tile)
-            assert_protected(base, result, region)
+            boxes = layout(len(group), variant, columns, manifest['horizontalGap'])
+            for (item, logo), (x, y, w, h) in zip(group, boxes):
+                ref = item.get('reference')
+                if ref and kind != 'impresion':
+                    if ref not in allowed_tiles:
+                        raise ValueError('Unknown approved sponsor tile')
+                    tile = pinned_image(f'logos-referencia/{kind}/{ref}.png', pins, (w, h))
+                else:
+                    background = manifest['backgrounds'].get(sponsor_slug(item.get('name', '')), 'white')
+                    tile = Image.new('RGBA', (w, h), background)
+                    contained = ImageOps.contain(logo, (w, h), Image.Resampling.LANCZOS)
+                    tile.alpha_composite(contained, ((w-contained.width)//2, (h-contained.height)//2))
+                result.alpha_composite(tile, (x, y))
+            assert_protected(base, result, boxes)
             suffix = f'-p{page+1}' if pages > 1 else ''
             filename = f'flyer-evento-{kind}-v{version}{suffix}.png'
             path = output / filename
             result.save(path, format='PNG', optimize=True)
-            # Check the saved artifact, not only the intermediate image.
             with Image.open(path) as saved:
-                assert_protected(base, saved, region)
+                assert_protected(base, saved, boxes)
             files.append({'name': filename, 'format': kind, 'page': page + 1,
-                          'pages': pages, 'sha256': digest(path), 'size': path.stat().st_size})
+                          'pages': pages, 'sha256': digest(path), 'size': path.stat().st_size,
+                          'templateMode': f'{rows}-rows', 'templateSha256': pins[template]})
             if kind == 'impresion':
-                page_images.append(result)
+                page_images.append(result.convert('RGB'))
     # Public print PDFs are deterministic derivatives of the approved white flyer.
     files.extend(print_pages(page_images, output, version))
     return files
@@ -147,6 +185,6 @@ def compose(logos, output, version):
 if __name__ == '__main__':
     import sys
     job_path = Path(sys.argv[1]).resolve()
-    job = json.loads(job_path.read_text())
-    result = compose(job['logos'], job_path.parent / 'output', job['version'])
+    job = json.loads(job_path.read_text(encoding='utf-8'))
+    result = compose(job['logos'], job_path.parent / 'output', job['version'], job.get('layoutMode'))
     (job_path.parent / 'rendered.json').write_text(json.dumps(result))

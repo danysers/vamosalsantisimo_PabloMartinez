@@ -10,6 +10,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
+from compose import MANIFEST, MAX_PANEL_SPONSORS, PINS, digest, read_manifest, sponsor_slug
 from hermes_runtime import resolve_hermes_runtime
 
 ROOT = Path(__file__).resolve().parent
@@ -31,6 +32,7 @@ def atomic(path, value):
 
 def request(url, token=None, data=None, headers=None, limit=8 * 1024 * 1024):
     h = dict(headers or {})
+    h.setdefault('User-Agent', 'VamosAlSantisimo-Flyers/2.0')
     if token:
         h['Authorization'] = 'Bearer ' + token
     with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=40) as response:
@@ -80,7 +82,7 @@ def valid_logo(file):
 
 def panel_sponsors():
     payload = json.loads(request(PANEL_ORIGIN + '/api/public/sponsors', limit=64 * 1024))
-    if payload.get('available') is not True or not isinstance(payload.get('sponsors'), list) or len(payload['sponsors']) > 80:
+    if payload.get('available') is not True or not isinstance(payload.get('sponsors'), list) or len(payload['sponsors']) > MAX_PANEL_SPONSORS:
         raise ValueError('Panel sponsor feed unavailable or invalid')
     result = []
     for file in payload['sponsors']:
@@ -90,8 +92,56 @@ def panel_sponsors():
         expected = f"/api/public/sponsors/media/{file['id']}-{file['md5Checksum']}.{extension}"
         if file.get('source') != expected:
             raise ValueError('Panel sponsor source mismatch')
-        result.append(file)
+        result.append({key: file[key] for key in
+                       ('id', 'name', 'mimeType', 'size', 'md5Checksum', 'source', 'sortOrder', 'displayOrder')
+                       if key in file})
     return result
+
+
+def ordered_sponsors(source, manifest, saved):
+    def identity(file):
+        return file.get('orderKey', file['id'])
+
+    def position(file):
+        value = file.get('sortOrder', file.get('displayOrder'))
+        return value if type(value) is int else float('inf')
+
+    unique = {}
+    for file in sorted(source, key=lambda item: (position(item), item['id'])):
+        previous = unique.setdefault(identity(file), file)
+        if previous['id'] == file['id'] and previous['md5Checksum'] != file['md5Checksum']:
+            raise ValueError('Conflicting panel entries for one sponsor')
+    default = {entry['id']: i for i, entry in enumerate(manifest['defaultOrder'])}
+    seen = set(saved)
+    additions = sorted((file for fid, file in unique.items() if fid not in seen),
+                       key=lambda file: (default.get(sponsor_slug(file.get('name', '')), len(default)), identity(file)))
+    history = saved + [identity(file) for file in additions]
+    ranks = {fid: i for i, fid in enumerate(history)}
+    return sorted(unique.values(), key=lambda file: (position(file), ranks[identity(file)])), history
+
+
+def approved_tile(file, manifest):
+    if file.get('legacyTile'):
+        return file['legacyTile']
+    approved = manifest['approvedPanelLogos'].get(file['id'])
+    if approved and file['md5Checksum'] == approved['md5']:
+        return approved['tile']
+    return None
+
+
+def with_approved_legacy(source, manifest):
+    """Only grandfathered kit brands supplement a healthy panel response."""
+    active_names = {sponsor_slug(file.get('name', '')) for file in source}
+    existing = set(manifest['approvedLegacyTiles'])
+    named = [{**file, 'orderKey': 'legacy-' + slug} if (slug := sponsor_slug(file.get('name', ''))) in existing
+             else file for file in source]
+    for entry in manifest['defaultOrder']:
+        slug = entry['id']
+        if slug in existing and slug not in active_names:
+            path = MANIFEST.parent / 'logos-referencia' / 'historia' / f'{slug}.png'
+            named.append({'id': 'legacy-' + slug, 'name': entry['name'], 'legacyTile': slug,
+                          'md5Checksum': hashlib.md5(path.read_bytes()).hexdigest()})
+    return named
 
 
 def upload(name, data, mime, properties, access):
@@ -114,11 +164,21 @@ def run():
         if memory['MemAvailable'] / memory['MemTotal'] < 0.15:
             print('Flyers deferred: host memory high', flush=True)
             return
-        source = sorted(panel_sponsors(), key=lambda f: f['id'])
-        if len(source) > 80:
-            raise ValueError('Too many sponsors; refused to silently drop logos')
-        pins = json.loads((ROOT / 'templates/protected-sha256.json').read_text())
-        revision = hashlib.sha256(json.dumps({'templates': pins, 'logos': [[f['id'], f['md5Checksum']] for f in source], 'layout': 1}, sort_keys=True).encode()).hexdigest()
+        manifest = read_manifest()
+        mode = os.environ.get('FLYER_FIRST_PAGE_MODE', manifest['firstPageMode'])
+        if mode not in ('auto', 'three'):
+            raise ValueError('Unsupported first-page layout mode')
+        order_path = STATE / 'sponsor-order.json'
+        history = json.loads(order_path.read_text()) if order_path.exists() else []
+        source, order = ordered_sponsors(with_approved_legacy(panel_sponsors(), manifest), manifest, history)
+        if order != history:
+            atomic(order_path, order)
+        revision = hashlib.sha256(json.dumps({
+            'manifest': digest(MANIFEST), 'templates': digest(PINS),
+            'renderRevision': manifest['renderRevision'], 'mode': mode,
+            'logos': [[f['id'], f['md5Checksum'], approved_tile(f, manifest),
+                       manifest['backgrounds'].get(sponsor_slug(f.get('name', '')), 'white')] for f in source],
+        }, sort_keys=True).encode()).hexdigest()
         state_path = STATE / 'state.json'
         state = json.loads(state_path.read_text()) if state_path.exists() else {}
         if state.get('published') == revision:
@@ -151,6 +211,11 @@ def run():
         logo_cache = STATE / 'logos'
         logo_cache.mkdir(exist_ok=True, mode=0o700)
         for file in source:
+            if file.get('legacyTile'):
+                tile = file['legacyTile']
+                path = MANIFEST.parent / 'logos-referencia' / 'historia' / f'{tile}.png'
+                paths.append({'path': str(path), 'name': file['name'], 'reference': tile})
+                continue
             # Share immutable originals between versions instead of copying every
             # accumulated logo into every job (quadratic disk growth).
             path = logo_cache / (file['id'] + '-' + file['md5Checksum'] + '.' + EXTENSIONS[file['mimeType']])
@@ -160,8 +225,9 @@ def run():
                 if len(data) != int(file['size']) or hashlib.md5(data).hexdigest() != file['md5Checksum']:
                     raise ValueError('Sponsor download checksum mismatch')
                 path.write_bytes(data)
-            paths.append(str(path))
+            paths.append({'path': str(path), 'name': file.get('name', ''), 'reference': approved_tile(file, manifest)})
         job['logos'] = paths
+        job['layoutMode'] = mode
         atomic(job_path, job)
         if not (job_dir / 'rendered.json').exists():
             # Exactly one bounded Hermes session per changed sponsor set; retry on next timer tick.
@@ -187,9 +253,12 @@ def run():
                           'page': artifact['page'], 'pages': artifact['pages'], 'size': len(data),
                           'mimeType': artifact.get('mime', 'image/png'),
                           'md5': hashlib.md5(data).hexdigest(), 'sha256': artifact['sha256']})
+            if 'templateMode' in artifact:
+                files[-1].update(templateMode=artifact['templateMode'], templateSha256=artifact['templateSha256'])
         # Commit is uploaded last: the web never selects a half-uploaded pair.
         access = token()
-        commit = {'schema': 2, 'version': job['version'], 'job': job_id, 'generatedAt': int(time.time()), 'files': files}
+        commit = {'schema': 2, 'version': job['version'], 'job': job_id, 'generatedAt': int(time.time()),
+                  'renderRevision': manifest['renderRevision'], 'files': files}
         uploaded = upload(f'flyers-evento-publicados-v{job["version"]}.json', json.dumps(commit).encode(), 'application/json',
                           {'vasType': 'event-commit', 'vasJob': job_id, 'vasVersion': str(job['version'])}, access)
         atomic(state_path, {'published': revision, 'version': job['version'], 'commit': uploaded['id']})

@@ -66,6 +66,25 @@ class WorkerTest(unittest.TestCase):
             self.assertEqual(fetch.call_args.args[0], worker.PANEL_ORIGIN + '/api/public/sponsors')
         with patch.object(worker, 'request', return_value=json.dumps({'available': True, 'sponsors': [{**logo, 'source': 'https://evil.example/logo'}]}).encode()):
             with self.assertRaises(ValueError): worker.panel_sponsors()
+        with patch.object(worker, 'request', return_value=json.dumps({'available': True, 'sponsors': [{**logo, 'legacyTile': '../bad'}]}).encode()):
+            self.assertEqual(worker.panel_sponsors(), [logo])
+
+    def test_default_order_active_replacement_and_new_slots(self):
+        import worker
+        manifest = worker.read_manifest()
+        loly = {'id': 'panel-loly', 'name': 'Loly Love', 'md5Checksum': 'a' * 32}
+        source, history = worker.ordered_sponsors(worker.with_approved_legacy([loly, loly], manifest), manifest, [])
+        self.assertEqual([f['name'] for f in source][:4], ['Loly Love', 'Alma Verde', 'Cabildo', 'Mila Club'])
+        self.assertEqual(len(source), 7)
+        replacement = {'id': 'panel-alma', 'name': 'Paseo Alma Verde', 'md5Checksum': 'b' * 32}
+        new = {'id': 'panel-new', 'name': 'Aardvark', 'md5Checksum': 'c' * 32}
+        source, updated = worker.ordered_sponsors(worker.with_approved_legacy([new, replacement, loly], manifest), manifest, history)
+        self.assertEqual(source[1]['id'], replacement['id'])
+        self.assertIsNone(worker.approved_tile(source[1], manifest))
+        self.assertEqual(source[-1]['id'], new['id'])
+        self.assertEqual(updated[:-1], history)
+        source, _ = worker.ordered_sponsors([{**new, 'sortOrder': 1}, {**loly, 'sortOrder': 2}], manifest, updated)
+        self.assertEqual([f['id'] for f in source], [new['id'], loly['id']])
 
 
 if __name__ == '__main__':
