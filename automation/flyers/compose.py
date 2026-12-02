@@ -5,9 +5,13 @@ import math
 import re
 import unicodedata
 import warnings
+from io import BytesIO
 from pathlib import Path
 
-from PIL import Image, ImageChops, ImageDraw, ImageOps
+from PIL import Image, ImageChops, ImageOps
+from reportlab.lib.units import inch, mm
+from reportlab.lib.utils import ImageReader
+from reportlab.pdfgen.canvas import Canvas
 
 Image.MAX_IMAGE_PIXELS = 20_000_000
 warnings.simplefilter('error', Image.DecompressionBombWarning)
@@ -16,6 +20,7 @@ MANIFEST = TEMPLATES / 'plantillas.json'
 PINS = TEMPLATES / 'protected-sha256.json'
 PRINT_TEMPLATE = 'evento-v2-impresion.png'
 MAX_PANEL_SPONSORS = 80
+MAX_PDF_BYTES = 8 * 1024 * 1024
 
 
 def digest(path):
@@ -92,40 +97,60 @@ def print_base(pins):
 
 def print_pages(images, output_dir, version):
     """Build exact 11x15 cm print cards, 2-up A4, and 3-up Oficio PDFs."""
-    dpi = 300
-    mm = dpi / 25.4
-    card_w, card_h = round(110 * mm), round(150 * mm)
-    art_w, art_h = round(card_h * 9 / 16), card_h
+    card_w, card_h = 110 * mm, 150 * mm
     specs = {
-        'print-11x15': (110 * mm, 150 * mm, [(0, 0)]),
+        'print-11x15': (card_w, card_h, [(0, 0)]),
         'print-a4': (297 * mm, 210 * mm, [(38.5 * mm, 30 * mm), (148.5 * mm, 30 * mm)]),
-        'print-oficio': (14 * dpi, 8.5 * dpi,
+        'print-oficio': (14 * inch, 8.5 * inch,
                          [(12.8 * mm, 32.95 * mm), (122.8 * mm, 32.95 * mm), (232.8 * mm, 32.95 * mm)]),
     }
     results = []
     for fmt, (page_w, page_h, positions) in specs.items():
-        rendered = []
-        for source in images:
-            page = Image.new('RGB', (round(page_w), round(page_h)), 'white')
-            for x, y in positions:
-                x, y = round(x), round(y)
-                art = source.resize((art_w, art_h), Image.Resampling.LANCZOS)
-                page.paste(art, (x + (card_w - art_w) // 2, y))
-                if len(positions) > 1:
-                    draw = ImageDraw.Draw(page)
-                    gap, length = round(1.5 * mm), round(3 * mm)
-                    draw.rectangle((x, y, x + card_w - 1, y + card_h - 1), outline=(174, 174, 174), width=1)
-                    for xx, direction in ((x, -1), (x + card_w - 1, 1)):
-                        for yy, vertical in ((y, -1), (y + card_h - 1, 1)):
-                            draw.line((xx + direction * gap, yy, xx + direction * (gap + length), yy), fill=(46, 46, 46), width=1)
-                            draw.line((xx, yy + vertical * gap, xx, yy + vertical * (gap + length)), fill=(46, 46, 46), width=1)
-            rendered.append(page)
         name = f'flyer-evento-{fmt}-v{version}.pdf'
         path = output_dir / name
-        rendered[0].save(path, format='PDF', resolution=dpi, save_all=True, append_images=rendered[1:])
-        results.append({'name': name, 'format': fmt, 'page': 1, 'pages': len(rendered),
+        write_print_pdf(path, images, (page_w, page_h), (card_w, card_h), positions)
+        if path.stat().st_size > MAX_PDF_BYTES:
+            write_print_pdf(path, images, (page_w, page_h), (card_w, card_h), positions, compact=True)
+        if path.stat().st_size > MAX_PDF_BYTES:
+            raise ValueError('Print PDF exceeds the publication limit')
+        results.append({'name': name, 'format': fmt, 'page': 1, 'pages': len(images),
                         'mime': 'application/pdf', 'sha256': digest(path), 'size': path.stat().st_size})
     return results
+
+
+def write_print_pdf(path, images, page_size, card_size, positions, *, compact=False):
+    pdf = Canvas(str(path), pagesize=page_size, pageCompression=1, invariant=1)
+    pdf.setTitle(path.stem)
+    card_w, card_h = card_size
+    for source in images:
+        # Reuse a single opaque, native-resolution bitmap for each copy of the flyer.
+        # Very long editions can use high-quality JPEG to fit the publication limit.
+        art = source
+        if compact:
+            art = BytesIO()
+            source.save(art, 'JPEG', quality=95, subsampling=0, optimize=True)
+            art.seek(0)
+        image = ImageReader(art)
+        art_w = card_h * source.width / source.height
+        for x, top in positions:
+            y = page_size[1] - top - card_h
+            pdf.drawImage(image, x + (card_w - art_w) / 2, y, art_w, card_h)
+            if len(positions) > 1:
+                draw_crop_marks(pdf, x, y, card_w, card_h)
+        pdf.showPage()
+    pdf.save()
+
+
+def draw_crop_marks(pdf, x, y, width, height):
+    gap, reach = 1.5 * mm, 4.5 * mm
+    pdf.setLineWidth(.24)
+    pdf.setStrokeGray(174 / 255)
+    pdf.rect(x, y, width, height)
+    pdf.setStrokeGray(46 / 255)
+    for edge_x, outward_x in ((x, -1), (x + width, 1)):
+        for edge_y, outward_y in ((y, -1), (y + height, 1)):
+            pdf.line(edge_x + outward_x * gap, edge_y, edge_x + outward_x * reach, edge_y)
+            pdf.line(edge_x, edge_y + outward_y * gap, edge_x, edge_y + outward_y * reach)
 
 
 def compose(logos, output, version, mode=None):

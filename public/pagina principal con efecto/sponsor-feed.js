@@ -80,7 +80,8 @@
         visible.add(item.id);
         const previous = existing.get(item.id);
         if (previous) {
-          setLink(previous.querySelector('.brand-card'), item.name, safeHref(item.href) || links.get(nameKey(item.name)) || null);
+          const card = setLink(previous.querySelector('.brand-card'), item.name, safeHref(item.href) || links.get(nameKey(item.name)) || null);
+          card.dataset.brandName = item.name;
           const image = previous.querySelector('img');
           if (image) {
             if (image.getAttribute('src') !== item.image) image.src = item.image;
@@ -94,6 +95,7 @@
         const href = safeHref(item.href) || links.get(nameKey(item.name)) || null;
         const card = document.createElement(href ? 'a' : 'div');
         card.className = 'brand-card';
+        card.dataset.brandName = item.name;
         setLink(card, item.name, href);
         const image = document.createElement('img');
         image.src = item.image;
