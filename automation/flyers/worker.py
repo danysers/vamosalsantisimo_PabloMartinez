@@ -32,6 +32,7 @@ def atomic(path, value):
 
 def request(url, token=None, data=None, headers=None, limit=8 * 1024 * 1024):
     h = dict(headers or {})
+    h.setdefault('User-Agent', 'VamosAlSantisimo-Flyers/2.0')
     if token:
         h['Authorization'] = 'Bearer ' + token
     with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=40) as response:
