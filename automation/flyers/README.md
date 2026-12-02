@@ -17,14 +17,20 @@ general. No confiar en los modelos sintéticos que algunas versiones de Hermes
 añaden al catálogo: si falla su consulta por descompresión Brotli, consultar el
 catálogo real con `Accept-Encoding: identity` antes de elegir el modelo.
 
-`compose.py` parte de los PNG V2 aprobados y una plantilla blanca de impresión.
-Modifica exclusivamente las regiones de sponsors secundarios: historia
-`(0,1686)-(1080,1842)`, muro `(0,1186)-(1080,1288)` e impresión
-`(0,1686)-(1080,1842)`. Verifica todos los píxeles fuera de esas regiones antes y
-después de guardar. Mila Club, su tamaño y posición, Pablo, textos y pie se
-verifican sin cambios contra sus respectivas plantillas. Los logos mantienen proporción,
-con hasta siete por fila, dos filas por página y continuaciones cuando hay más de catorce secundarios.
-Los tres logos originales siempre se incluyen. Los logos nuevos son PNG/JPEG/WebP
+`compose.py` usa las cuatro bases aprobadas de `templates/plantillas.json`.
+Historia y muro reciben la misma lista, en el orden explícito del panel cuando
+existe. Se conserva el orden inicial del kit y las altas nuevas se agregan al
+final. Las seis marcas históricas señaladas en el manifiesto conservan su
+recuadro hasta que el panel aporte su propio logo. Si cambia el checksum de un
+logo del panel, el compositor usa el archivo actualizado.
+
+Hasta 18 marcas se usan dos filas de nueve. Entre 19 y 27 se usan tres filas
+de siete, ocho o nueve columnas y se pagina el excedente. Para un ajuste
+manual usar `FLYER_FIRST_PAGE_MODE=three`, que habilita seis columnas hasta 18.
+Todos los logos ocupan un recuadro, incluido Mila Club. Se verifican los píxeles
+fuera de cada recuadro ocupado antes y después de guardar. El manifiesto de
+publicación registra la revisión de render, el modo y el checksum de cada base.
+Los logos nuevos son PNG/JPEG/WebP
 estáticos validados por el panel, hasta 4 MiB y 20 millones de píxeles. El worker
 comprueba firma, tamaño y checksum antes de entregar archivos locales a Hermes;
 Hermes nunca recibe credenciales de la base.

@@ -44,7 +44,7 @@ def generate(args, **_kwargs):
 
 registry.register(name='generate_event_flyers', toolset='vas-flyers', handler=generate,
                   schema={'name': 'generate_event_flyers',
-                          'description': 'Generate approved story, wall, and white print-ready flyers for this job. Only secondary sponsor pixels can change; all protected pixels are verified. No payment, mail or other server access.',
+                          'description': 'Generate the approved story, wall and print flyers. One slot per active sponsor. The compositor chooses the approved layout and verifies protected pixels.',
                           'parameters': {'type': 'object', 'properties': {'job_id': {'type': 'string', 'enum': [job['id']]}},
                                          'required': ['job_id'], 'additionalProperties': False}})
 toolsets.TOOLSETS['vas-flyers'] = {'tools': ['generate_event_flyers'], 'description': 'Approved flyer composition only'}
@@ -56,7 +56,11 @@ agent = AIAgent(model=os.environ.get('FLYER_HERMES_MODEL', 'gpt-6-astra'),
                 ephemeral_system_prompt='Manage the approved event flyer job. Use only generate_event_flyers. Never request a different tool or alter artwork, model settings or server configuration.')
 if {t['function']['name'] for t in agent.tools} != {'generate_event_flyers'}:
     raise RuntimeError('Unexpected Hermes tools; refusing to run')
-agent.run_conversation(f'Generate job {job["id"]}, version V{job["version"]}. Use the exact templates for historia, muro, and the white print flyer, keeping Pablo, all text and Mila Club unchanged. Compose secondary sponsors across each row and wrap at seven. Call generate_event_flyers with this job_id once, verify the result and finish.')
+agent.run_conversation(
+    f'Generate job {job["id"]}, version V{job["version"]}. Call generate_event_flyers with this job_id once, '
+    'verify the result and finish. The local compositor selects the approved bases and row counts from the '
+    'same ordered active sponsor list for story and wall. Every sponsor, including Mila Club, has one slot.'
+)
 if not (job_path.parent / 'rendered.json').exists():
     raise RuntimeError('Hermes did not complete the composition tool')
 print(json.dumps({'ok': True, 'version': job['version'], 'manager': 'Hermes/ChatGPT', 'model': agent.model}))
