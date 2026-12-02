@@ -62,7 +62,9 @@ test('published HTML uses one uniform grid for all original brands and avoids ad
   assert.deepEqual(cards.map(card => card.attrs.find(attr => attr.name === 'data-brand-name')?.value), [
     'Mila Club', 'Paseo Alma Verde', 'Cabildo Casual Bar', 'Las Kalas Rental Suites',
   ])
-  assert.ok(cards.every(card => card.tagName === 'a' && card.attrs.find(attr => attr.name === 'class')?.value === 'brand-card brand-link'))
+  assert.ok(cards.every(card => card.attrs.find(attr => attr.name === 'class')?.value.startsWith('brand-card')))
+  assert.ok(cards.slice(0, 3).every(card => card.tagName === 'a'))
+  assert.equal(cards[3].tagName, 'div')
   assert.doesNotMatch(section, /featured-brand/)
   assert.doesNotMatch(section, /class="[^"]*\bsponsor(?:-link)?\b/)
 })

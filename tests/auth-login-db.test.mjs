@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
-import { randomBytes, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
 import { hashPassword } from 'better-auth/crypto'
 import pg from 'pg'
 
@@ -12,6 +13,7 @@ test('bounded auth requests preserve login, origin checks and session revocation
   const id = randomUUID()
   const username = 'security_' + randomBytes(8).toString('hex')
   const password = randomBytes(32).toString('base64url')
+  const eventSlug = `sponsors-${username}`
   const base = 'http://localhost:31633'
   let server
   try {
@@ -21,7 +23,8 @@ test('bounded auth requests preserve login, origin checks and session revocation
       [randomUUID(), id, 'credential', await hashPassword(password)])
     server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', '31633'], {
       stdio: 'ignore', windowsHide: true, env: { ...process.env, APP_SURFACE: 'panel',
-        BETTER_AUTH_URL: base, BETTER_AUTH_SECRET: randomBytes(32).toString('hex'), TRUST_REVERSE_PROXY: '0' },
+        BETTER_AUTH_URL: base, BETTER_AUTH_SECRET: randomBytes(32).toString('hex'), TRUST_REVERSE_PROXY: '0',
+        WORKSHOP_EVENT_SLUG: eventSlug, DRIVE_OAUTH_CLIENT_ID: '' },
     })
     let ready = false
     for (let i = 0; i < 100; i++) {
@@ -39,6 +42,44 @@ test('bounded auth requests preserve login, origin checks and session revocation
     const cookie = cookies.map(value => value.split(';')[0]).join('; ')
     const session = await fetch(base + '/api/auth/get-session', { headers: { cookie } })
     assert.equal((await session.json()).user.id, id)
+    const { rows: [event] } = await pool.query('INSERT INTO events (slug,title,starts_at) VALUES ($1,$2,now()) RETURNING id',
+      [eventSlug, 'Sponsors test event'])
+    const { rows: [operator] } = await pool.query('INSERT INTO admin_users (auth_user_id,email,role) VALUES ($1,$2,$3) RETURNING id',
+      [id, `${username}@example.invalid`, 'sponsor'])
+    const logo = await readFile(new URL('../public/2026/sponsors/alma-verde.png', import.meta.url))
+    const checksum = createHash('md5').update(logo).digest('hex')
+    const { rows: [sponsor] } = await pool.query(`INSERT INTO workshop_sponsors
+      (event_id,brand_name,owner_name,legacy_key,logo_drive_file_id,logo_filename,logo_mime_type,logo_size_bytes,
+        logo_data_base64,logo_checksum,website_url,created_by,updated_by)
+      VALUES ($1,'Paseo renovado','Contacto privado','alma-verde',$2,'alma.png','image/png',$3,$4,$5,
+        'https://vamosalsantisimo.com/',$6,$6) RETURNING id`,
+    [event.id, `test-${id}`, logo.length, logo.toString('base64'), checksum, operator.id])
+    const panel = await fetch(base + '/admin/sponsors', { headers: { cookie } })
+    assert.equal(panel.status, 200)
+    assert.match(panel.headers.get('cache-control') ?? '', /no-store/)
+    const sponsorsPage = await panel.text()
+    assert.match(sponsorsPage, /1 con ficha.*5 sin ficha/)
+    assert.match(sponsorsPage, /Completar ficha de Mila Club/)
+    assert.match(sponsorsPage, /Paseo renovado/)
+    assert.doesNotMatch(sponsorsPage, /Completar ficha de Paseo Alma Verde/)
+    assert.match(sponsorsPage, /Enlace pendiente/)
+    const feed = await (await fetch(base + '/api/public/sponsors')).json()
+    assert.equal(feed.sponsors[0].legacyKey, 'alma-verde')
+    assert.equal(feed.sponsors[0].href, null)
+    assert.equal(feed.sponsors[0].ownerName, undefined)
+    const thumbnail = await fetch(base + feed.sponsors[0].source)
+    assert.equal(thumbnail.headers.get('content-type'), 'image/png')
+    assert.equal(feed.sponsors[0].id, sponsor.id)
+    assert.deepEqual(Buffer.from(await thumbnail.arrayBuffer()), logo)
+    const pending = new FormData()
+    pending.set('brandName', 'Las Kalas Rental Suites')
+    pending.set('ownerName', 'Titular de prueba')
+    pending.set('legacyKey', 'las-kalas')
+    const importResponse = await fetch(base + '/api/admin/taller/sponsors', {
+      method: 'POST', headers: { origin: base, cookie }, body: pending,
+    })
+    assert.equal(importResponse.status, 503, 'the selected local logo reaches the Drive step without a file upload or website')
+    assert.match((await importResponse.json()).error, /guardar el logo en Drive/)
     const crossOrigin = await fetch(base + '/api/auth/sign-out', {
       method: 'POST', headers: { ...headers, cookie, origin: 'https://attacker.invalid' }, body: '{}',
     })

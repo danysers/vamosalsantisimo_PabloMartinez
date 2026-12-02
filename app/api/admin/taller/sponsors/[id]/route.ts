@@ -1,11 +1,12 @@
 import { readSponsorForm, SponsorUploadError } from '../../../../../../lib/sponsor-upload.mjs'
 import { allowPublicOperation, tooManyRequests } from '../../../../../../lib/request-rate-limit'
 import { createHash, randomUUID } from 'node:crypto'
-import { and, eq, sql } from 'drizzle-orm'
+import { and, eq, or, sql } from 'drizzle-orm'
 import { NextRequest } from 'next/server'
 import { authorizeOperator, privateReply } from '../../../../../../lib/admin-api'
 import { getDb } from '../../../../../../lib/db'
 import { normalizeSponsorFields, sponsorLogoFilename, validateSponsorLogo } from '../../../../../../lib/sponsor-admin.mjs'
+import { matchOriginalSponsor } from '../../../../../../lib/sponsor-catalog.mjs'
 import { driveAccessToken, renameSponsorLogo, SponsorDriveError, uploadSponsorLogo } from '../../../../../../lib/sponsor-drive-upload.mjs'
 import { auditLog, events, workshopSponsors } from '../../../../../../lib/schema'
 
@@ -44,8 +45,15 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     if (!event) return privateReply({ error: 'No se encontró el evento configurado.' }, 503)
     const [before] = await db.select().from(workshopSponsors).where(and(eq(workshopSponsors.id, id), eq(workshopSponsors.eventId, event.id))).limit(1)
     if (!before) return privateReply({ error: 'Sponsor no encontrado.' }, 404)
+    const previousOriginal = matchOriginalSponsor(before.brandName, before.legacyKey)
+    const matchingName = matchOriginalSponsor(parsed.value.brandName, null)
+    if (previousOriginal && matchingName && previousOriginal !== matchingName) {
+      return privateReply({ error: 'Ese nombre corresponde a otra marca de la web.' }, 409)
+    }
+    const legacyKey = (previousOriginal ?? matchingName)?.key ?? null
+    const sameName = sql`lower(trim(${workshopSponsors.brandName})) = lower(trim(${parsed.value.brandName}))`
     const duplicate = await db.select({ id: workshopSponsors.id }).from(workshopSponsors).where(and(
-      eq(workshopSponsors.eventId, event.id), sql`lower(trim(${workshopSponsors.brandName})) = lower(trim(${parsed.value.brandName}))`,
+      eq(workshopSponsors.eventId, event.id), legacyKey ? or(sameName, eq(workshopSponsors.legacyKey, legacyKey)) : sameName,
       sql`${workshopSponsors.id} <> ${id}`)).limit(1)
     if (duplicate.length) return privateReply({ error: 'Ya existe un sponsor con ese nombre de marca.' }, 409)
 
@@ -62,7 +70,7 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
     }
 
     const sponsor = await db.transaction(async (tx) => {
-      const [updated] = await tx.update(workshopSponsors).set({ ...parsed.value,
+      const [updated] = await tx.update(workshopSponsors).set({ ...parsed.value, legacyKey,
         logoFilename: driveFile.name, logoMimeType: driveFile.mimeType, logoSizeBytes: driveFile.sizeBytes,
         logoDataBase64: logo.empty ? before.logoDataBase64 : logo.bytes.toString('base64'),
         logoChecksum: logo.empty ? before.logoChecksum : createHash('md5').update(logo.bytes).digest('hex'),

@@ -172,18 +172,27 @@
 .admin-sponsor-selected{overflow-wrap:anywhere;font-size:13px;color:#294366}
 .admin-sponsor-form input[type=file]{max-width:100%;min-height:48px}
 .admin-sponsor-form input[type=file]::file-selector-button{min-height:44px;margin-right:10px;padding:8px 12px;border:1px solid #b5c8df;border-radius:8px;background:#e8f0ff;color:#2058bd}
+.admin-sponsor-records{container-type:inline-size}
+.admin-sponsor-records .admin-table th[scope=row]{min-width:210px;vertical-align:top;white-space:normal;color:inherit;background:transparent;text-transform:none;font-size:12px;letter-spacing:normal}
+.admin-sponsor-brand{display:flex;align-items:center;gap:10px;overflow-wrap:anywhere}
+.admin-sponsor-brand small{display:block;margin-top:4px;color:#4d6079;font-weight:400}
+.admin-sponsor-thumbnail{display:block;flex:none;width:64px;height:52px;object-fit:contain;padding:3px;background:#f5f7fa;border:1px solid #dce3ec;border-radius:6px}
+.admin-sponsor-pending,.admin-sponsor-brand small.admin-sponsor-pending{color:#77511d}
 @media(max-width:640px){
 .admin-sponsor-form .admin-form-grid{grid-template-columns:minmax(0,1fr)}
 .admin-sponsor-form{padding:16px}
 .admin-sponsor-form :is(input,textarea){font-size:16px!important;min-width:0}
 .admin-sponsor-form label{font-size:14px}
 .admin-sponsor-actions{display:grid;grid-template-columns:minmax(0,1fr);padding-bottom:env(safe-area-inset-bottom)}
-.admin-sponsor-actions .button,.admin-sponsor-records .button{min-height:48px;width:100%;font-size:15px}
+.admin-sponsor-actions .button{min-height:48px;width:100%;font-size:15px}
+}
+@container (inline-size < 700px){
+.admin-sponsor-records .button{min-height:48px;width:100%;font-size:15px}
 .admin-sponsor-records .admin-table-wrap{overflow:visible}
-.admin-sponsor-records table,.admin-sponsor-records tbody,.admin-sponsor-records tr,.admin-sponsor-records td{display:block;width:100%;box-sizing:border-box}
+.admin-sponsor-records table,.admin-sponsor-records tbody,.admin-sponsor-records tr,.admin-sponsor-records td,.admin-sponsor-records th[scope=row]{display:block;width:100%;box-sizing:border-box}
 .admin-sponsor-records thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .admin-sponsor-records tr{padding:12px 0;border-bottom:2px solid #dce3ec}
-.admin-sponsor-records .admin-table td{min-width:0!important;max-width:none!important;padding:8px 0;border:0;overflow-wrap:anywhere}
+.admin-sponsor-records .admin-table td,.admin-sponsor-records .admin-table th[scope=row]{min-width:0!important;max-width:none!important;padding:8px 0;border:0;overflow-wrap:anywhere}
 .admin-sponsor-records td::before{content:attr(data-label);display:block;font-size:11px;font-weight:700;color:#617086;margin-bottom:4px}
 .admin-sponsor-records .admin-table td small{max-width:none}
 }

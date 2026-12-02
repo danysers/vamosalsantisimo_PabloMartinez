@@ -16,13 +16,66 @@
     } catch { return null; }
   }
   const originals = [...document.querySelectorAll('#marcas [data-brand-name]')]
-    .map(card => ({ card, name: card.dataset.brandName, href: card.getAttribute('href') }));
+    .map(card => ({ card, name: card.dataset.brandName, key: card.dataset.legacyKey, href: card.getAttribute('href'),
+      image: card.querySelector('img')?.getAttribute('src') }));
+
+  let sampler;
+  function paintSurface(image) {
+    const tile = image.parentElement?.parentElement;
+    if (!image.naturalWidth || !tile?.classList.contains('brand-shell')) return;
+    tile.style.removeProperty('--sampled-brand-surface');
+    try {
+      const side = 48;
+      if (!sampler) {
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = side;
+        sampler = canvas.getContext('2d', { willReadFrequently: true });
+      }
+      if (!sampler) return;
+      sampler.clearRect(0, 0, side, side);
+      sampler.drawImage(image, 0, 0, side, side);
+      const { data } = sampler.getImageData(0, 0, side, side);
+      const colors = new Map();
+      let strongest;
+      const edge = 2;
+      const last = side - 1 - edge;
+      // Sample the four edges just inside the outline, where the image meets the card.
+      for (let y = edge; y <= last; y++) {
+        for (let x = edge; x <= last; x++) {
+          if (x !== edge && x !== last && y !== edge && y !== last) continue;
+          const index = (y * side + x) * 4;
+          if (data[index + 3] < 235) continue;
+          const red = data[index], green = data[index + 1], blue = data[index + 2];
+          const key = ((red >> 5) << 6) | ((green >> 5) << 3) | (blue >> 5);
+          const color = colors.get(key) ?? { count: 0, red: 0, green: 0, blue: 0 };
+          color.count++;
+          color.red += red; color.green += green; color.blue += blue;
+          colors.set(key, color);
+          if (!strongest || color.count > strongest.count) strongest = color;
+        }
+      }
+      const perimeter = (last - edge) * 4;
+      if (!strongest || strongest.count < perimeter * 0.45) return;
+      const channels = [strongest.red, strongest.green, strongest.blue].map(sum => Math.round(sum / strongest.count));
+      tile.style.setProperty('--sampled-brand-surface', `rgb(${channels.join(', ')})`);
+    } catch { /* Use the default surface if the image pixels are unavailable. */ }
+  }
+
+  grid.addEventListener('load', event => paintSurface(event.target), true);
+  grid.addEventListener('error', event => {
+    if (event.target.tagName === 'IMG') event.target.parentElement?.parentElement?.style.removeProperty('--sampled-brand-surface');
+  }, true);
+  for (const { card } of originals) {
+    const image = card.querySelector('img');
+    if (image?.complete) paintSurface(image);
+  }
   function setLink(card, name, href) {
     const tag = href ? 'a' : 'div';
     if (card.tagName.toLowerCase() !== tag) {
       const replacement = document.createElement(tag);
       replacement.className = card.className;
       if (card.dataset.brandName) replacement.dataset.brandName = card.dataset.brandName;
+      if (card.dataset.legacyKey) replacement.dataset.legacyKey = card.dataset.legacyKey;
       while (card.firstChild) replacement.append(card.firstChild);
       card.replaceWith(replacement);
       card = replacement;
@@ -59,24 +112,28 @@
         const href = safeHref(link.href);
         if (link.href === null || href) links.set(nameKey(link.name), href);
       }
+      const sponsors = data.sponsors.filter(item => item && /^[A-Za-z0-9_-]{10,100}$/.test(item.id) &&
+        typeof item.name === 'string' && item.name.length >= 1 && item.name.length <= 90 &&
+        typeof item.image === 'string' && imagePath.test(item.image));
+      const pinned = new Set();
       for (const original of originals) {
         const key = nameKey(original.name);
-        original.card = setLink(original.card, original.name, links.has(key) ? links.get(key) : original.href);
+        const item = sponsors.find(sponsor => original.key && sponsor.legacyKey === original.key) ??
+          sponsors.find(sponsor => nameKey(sponsor.name) === key);
+        if (item) pinned.add(item.id);
+        const href = item ? safeHref(item.href) : links.has(key) ? links.get(key) : original.href;
+        original.card = setLink(original.card, item?.name ?? original.name, href);
+        const image = original.card.querySelector('img');
+        const src = item?.image ?? original.image;
+        if (image && src) {
+          if (image.getAttribute('src') !== src) image.src = src;
+          image.alt = item?.name ?? original.name;
+        }
       }
       const visible = new Set();
       const existing = new Map([...grid.querySelectorAll('[data-drive-id]')].map(node => [node.dataset.driveId, node]));
-      for (const item of data.sponsors) {
-        if (!item || !/^[A-Za-z0-9_-]{10,100}$/.test(item.id) ||
-            typeof item.name !== 'string' || item.name.length < 1 || item.name.length > 90 ||
-            typeof item.image !== 'string' || !imagePath.test(item.image)) continue;
-        const original = originals.find(entry => nameKey(entry.name) === nameKey(item.name));
-        if (original) {
-          const sponsorHref = safeHref(item.href);
-          if (sponsorHref) original.card = setLink(original.card, item.name, sponsorHref);
-          const image = original.card.querySelector('img');
-          if (image) { image.src = item.image; image.alt = item.name; }
-          continue;
-        }
+      for (const item of sponsors) {
+        if (pinned.has(item.id)) continue;
         visible.add(item.id);
         const previous = existing.get(item.id);
         if (previous) {

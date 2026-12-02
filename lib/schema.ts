@@ -438,6 +438,7 @@ export const adminUsers = pgTable('admin_users', {
 export const workshopSponsors = pgTable('workshop_sponsors', {
   id: uuid('id').primaryKey().defaultRandom(),
   eventId: uuid('event_id').notNull().references(() => events.id),
+  legacyKey: text('legacy_key'),
   brandName: text('brand_name').notNull(),
   ownerName: text('owner_name').notNull(),
   websiteUrl: text('website_url'),
@@ -456,6 +457,7 @@ export const workshopSponsors = pgTable('workshop_sponsors', {
   updatedAt: timestamp('updated_at', { withTimezone: true }).notNull().defaultNow(),
 }, (table) => [
   uniqueIndex('workshop_sponsors_event_brand_unique').on(table.eventId, sql`lower(trim(${table.brandName}))`),
+  uniqueIndex('workshop_sponsors_event_legacy_unique').on(table.eventId, table.legacyKey),
   index('workshop_sponsors_by_event_updated').on(table.eventId, table.updatedAt),
   check('workshop_sponsors_brand_present', sql`length(trim(${table.brandName})) BETWEEN 1 AND 90`),
   check('workshop_sponsors_owner_present', sql`length(trim(${table.ownerName})) BETWEEN 1 AND 120`),
