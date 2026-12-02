@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
+import { parseFragment } from 'parse5'
 import { matchesImageSignature, sponsorFromDrive, sponsorOwnerEmails, validSponsorManifest } from '../lib/sponsor-media.mjs'
 import { syncSponsors } from '../scripts/sponsor-sync-worker.mjs'
 
@@ -53,11 +54,15 @@ test('Drive sync downloads an owner image and publishes an atomic manifest', asy
   } finally { globalThis.fetch = previous; await rm(root, { recursive: true, force: true }) }
 })
 
-test('published HTML keeps Mila above the original brands and avoids ad-blocked class names', async () => {
+test('published HTML uses one uniform grid for all original brands and avoids ad-blocked class names', async () => {
   const html = await readFile(new URL('../public/pagina principal con efecto/index.html', import.meta.url), 'utf8')
   const section = html.slice(html.indexOf('<section class="sponsors"'), html.indexOf('</section>', html.indexOf('<section class="sponsors"')))
-  assert.ok(section.indexOf('mila-blanco-sobre-negro.png') < section.indexOf('alma-verde.png'))
-  assert.match(section, /class="brand-grid"/)
-  assert.match(html, /\.brand-grid\{grid-template-columns:repeat\(4,minmax\(0,1fr\)\)/)
+  const grid = parseFragment(section.match(/<ul class="brand-grid"[\s\S]*?<\/ul>/)[0]).childNodes[0]
+  const cards = grid.childNodes.filter(node => node.tagName === 'li').map(node => node.childNodes[0])
+  assert.deepEqual(cards.map(card => card.attrs.find(attr => attr.name === 'data-brand-name')?.value), [
+    'Mila Club', 'Paseo Alma Verde', 'Cabildo Casual Bar', 'Las Kalas Rental Suites',
+  ])
+  assert.ok(cards.every(card => card.tagName === 'a' && card.attrs.find(attr => attr.name === 'class')?.value === 'brand-card brand-link'))
+  assert.doesNotMatch(section, /featured-brand/)
   assert.doesNotMatch(section, /class="[^"]*\bsponsor(?:-link)?\b/)
 })

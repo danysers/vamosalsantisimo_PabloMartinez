@@ -1,10 +1,11 @@
 import hashlib
+import re
 import tempfile
 import unittest
 from pathlib import Path
 
 from PIL import Image
-from compose import TEMPLATES, assert_protected, compose, layout, load_logo, page_grid, read_manifest
+from compose import MAX_PDF_BYTES, TEMPLATES, assert_protected, compose, layout, load_logo, page_grid, print_pages, read_manifest
 
 
 class CompositionTest(unittest.TestCase):
@@ -23,7 +24,11 @@ class CompositionTest(unittest.TestCase):
             self.assertLessEqual(artifact['size'], 8 * 1024 * 1024)
             if artifact['format'].startswith('print-'):
                 self.assertEqual(artifact['pages'], pages)
-                self.assertTrue((Path(directory) / artifact['name']).read_bytes().startswith(b'%PDF-'))
+                pdf = (Path(directory) / artifact['name']).read_bytes()
+                self.assertTrue(pdf.startswith(b'%PDF-'))
+                self.assertEqual(re.findall(rb'/Subtype /Image\s+/Type /XObject\s+/Width (\d+)', pdf), [b'1080'] * pages)
+                self.assertNotIn(b'/DCTDecode', pdf)
+                self.assertNotIn(b'/SMask', pdf)
                 continue
             if artifact['format'] == 'impresion':
                 continue
@@ -54,6 +59,17 @@ class CompositionTest(unittest.TestCase):
             for count in (18, 19, 27, 28):
                 with self.subTest(count=count):
                     self.assert_render(self.logos + [self.extra] * (count - 17), directory)
+
+    def test_long_print_editions_stay_within_publication_limit(self):
+        with Image.open(TEMPLATES / 'evento-v2-impresion.png') as template, tempfile.TemporaryDirectory() as directory:
+            pages = [template.convert('RGB') for _ in range(4)]
+            for i, page in enumerate(pages):
+                page.putpixel((i, 0), (0, 0, 0))
+            for artifact in print_pages(pages, Path(directory), 99):
+                self.assertLessEqual(artifact['size'], MAX_PDF_BYTES)
+                self.assertEqual(artifact['pages'], 4)
+                pdf = (Path(directory) / artifact['name']).read_bytes()
+                self.assertEqual(re.findall(rb'/Subtype /Image\s+/Type /XObject\s+/Width (\d+)', pdf), [b'1080'] * 4)
 
     def test_exact_alignment_at_the_18_and_19_boundaries(self):
         expected = {'historia': (1679, 1736, 70), 'muro': (1186, 1226, 60)}
