@@ -19,14 +19,18 @@ class CompositionTest(unittest.TestCase):
     def assert_render(self, logos, directory, mode='auto'):
         files = compose(logos, directory, 99, mode)
         pages = max(1, (len(logos) + 26) // 27)
-        self.assertEqual(len(files), pages * 3 + 3)
+        self.assertEqual(len(files), pages * 3 + 9)
         for artifact in files:
             self.assertLessEqual(artifact['size'], 8 * 1024 * 1024)
             if artifact['format'].startswith('print-'):
                 self.assertEqual(artifact['pages'], pages)
                 pdf = (Path(directory) / artifact['name']).read_bytes()
                 self.assertTrue(pdf.startswith(b'%PDF-'))
-                self.assertEqual(re.findall(rb'/Subtype /Image\s+/Type /XObject\s+/Width (\d+)', pdf), [b'1080'] * pages)
+                duplex = '-duplex' in artifact['format']
+                self.assertEqual(len(re.findall(rb'/Type /Page\b', pdf)), pages * (2 if duplex else 1))
+                self.assertEqual(re.findall(rb'/Subtype /Image\s+/Type /XObject\s+/Width (\d+)', pdf), [b'1080'] * (pages + duplex))
+                self.assertIn(b'/PrintScaling /None', pdf)
+                self.assertEqual(b'/Duplex /DuplexFlipLongEdge' in pdf, artifact['format'].endswith('-duplex'))
                 self.assertNotIn(b'/DCTDecode', pdf)
                 self.assertNotIn(b'/SMask', pdf)
                 continue
@@ -69,7 +73,8 @@ class CompositionTest(unittest.TestCase):
                 self.assertLessEqual(artifact['size'], MAX_PDF_BYTES)
                 self.assertEqual(artifact['pages'], 4)
                 pdf = (Path(directory) / artifact['name']).read_bytes()
-                self.assertEqual(re.findall(rb'/Subtype /Image\s+/Type /XObject\s+/Width (\d+)', pdf), [b'1080'] * 4)
+                self.assertEqual(re.findall(rb'/Subtype /Image\s+/Type /XObject\s+/Width (\d+)', pdf),
+                                 [b'1080'] * (4 + ('-duplex' in artifact['format'])))
 
     def test_exact_alignment_at_the_18_and_19_boundaries(self):
         expected = {'historia': (1679, 1736, 70), 'muro': (1186, 1226, 60)}

@@ -19,6 +19,8 @@ TEMPLATES = Path(__file__).resolve().parent / 'templates'
 MANIFEST = TEMPLATES / 'plantillas.json'
 PINS = TEMPLATES / 'protected-sha256.json'
 PRINT_TEMPLATE = 'evento-v2-impresion.png'
+WORKSHOP_BACK = 'flyer-taller-reverso.png'
+WORKSHOP_BACK_SHA256 = '4e083f2f0739a21714fd1d76f52c13092757184183b7c583cb75901d74248ba7'
 MAX_PANEL_SPONSORS = 80
 MAX_PDF_BYTES = 8 * 1024 * 1024
 
@@ -96,7 +98,7 @@ def print_base(pins):
 
 
 def print_pages(images, output_dir, version):
-    """Build exact 11x15 cm print cards, 2-up A4, and 3-up Oficio PDFs."""
+    """Build the standard and compact print editions of the same white artwork."""
     card_w, card_h = 110 * mm, 150 * mm
     specs = {
         'print-11x15': (card_w, card_h, [(0, 0)]),
@@ -105,32 +107,95 @@ def print_pages(images, output_dir, version):
                          [(12.8 * mm, 32.95 * mm), (122.8 * mm, 32.95 * mm), (232.8 * mm, 32.95 * mm)]),
     }
     results = []
-    for fmt, (page_w, page_h, positions) in specs.items():
+
+    def save(fmt, render):
         name = f'flyer-evento-{fmt}-v{version}.pdf'
         path = output_dir / name
-        write_print_pdf(path, images, (page_w, page_h), (card_w, card_h), positions)
+        render(path, False)
         if path.stat().st_size > MAX_PDF_BYTES:
-            write_print_pdf(path, images, (page_w, page_h), (card_w, card_h), positions, compact=True)
+            render(path, True)
         if path.stat().st_size > MAX_PDF_BYTES:
             raise ValueError('Print PDF exceeds the publication limit')
         results.append({'name': name, 'format': fmt, 'page': 1, 'pages': len(images),
                         'mime': 'application/pdf', 'sha256': digest(path), 'size': path.stat().st_size})
+
+    for fmt, (page_w, page_h, positions) in specs.items():
+        save(fmt, lambda path, compact: write_print_pdf(
+            path, images, (page_w, page_h), (card_w, card_h), positions, compact=compact))
+    back = pinned_image(WORKSHOP_BACK, {WORKSHOP_BACK: WORKSHOP_BACK_SHA256}, (1080, 1920)).convert('RGB')
+    for fmt, width, height, sideways, upright in (
+        ('print-a4-5', 210, 297, 3, 2), ('print-oficio-7', 215.9, 355.6, 4, 3),
+    ):
+        for suffix, duplex in (('', None), ('-duplex', 'long-edge'), ('-duplex-sin-invertir', 'same')):
+            save(fmt + suffix, lambda path, compact: write_compact_pdf(
+                path, images, back, (width, height), sideways, upright, duplex, compact=compact))
     return results
+
+
+def pdf_image(source, compact):
+    if not compact:
+        return ImageReader(source)
+    data = BytesIO()
+    source.save(data, 'JPEG', quality=95, subsampling=0, optimize=True)
+    data.seek(0)
+    return ImageReader(data)
+
+
+def compact_placements(sheet, sideways, upright):
+    width, height = sheet
+    x = (width - 113 - 85) / 2
+    y = (height - max(sideways * 85, upright * 113)) / 2
+    return ([(x, y + i * 85, 113, 85, 90) for i in range(sideways)] +
+            [(x + 113, y + i * 113, 85, 113, 0) for i in range(upright)])
+
+
+def write_compact_pdf(path, images, back, sheet, sideways, upright, duplex, *, compact):
+    width, height = sheet
+    pdf = Canvas(str(path), pagesize=(width * mm, height * mm), pageCompression=1, invariant=1)
+    pdf.setTitle(path.stem)
+    pdf.setViewerPreference('PrintScaling', 'None')
+    if duplex == 'long-edge':
+        pdf.setViewerPreference('Duplex', 'DuplexFlipLongEdge')
+    front_positions = compact_placements(sheet, sideways, upright)
+    back_positions = [(width - x - w, y, w, h, (-angle) % 360)
+                      for x, y, w, h, angle in front_positions] if duplex == 'long-edge' else front_positions
+    reverse = pdf_image(back, False) if duplex else None
+
+    def side(art, placements):
+        art_w = 113 * 9 / 16
+        pdf.setStrokeGray(170 / 255)
+        pdf.setLineWidth(.24)
+        for x, top, w, h, angle in placements:
+            y = height - top - h
+            pdf.saveState()
+            pdf.translate(x * mm, y * mm)
+            if angle == 90:
+                pdf.translate(0, 85 * mm)
+                pdf.rotate(-90)
+            elif angle == 270:
+                pdf.translate(113 * mm, 0)
+                pdf.rotate(90)
+            pdf.drawImage(art, (85 - art_w) / 2 * mm, 0, art_w * mm, 113 * mm)
+            pdf.restoreState()
+            pdf.rect(x * mm, y * mm, w * mm, h * mm)
+        pdf.showPage()
+
+    for source in images:
+        side(pdf_image(source, compact), front_positions)
+        if reverse:
+            side(reverse, back_positions)
+    pdf.save()
 
 
 def write_print_pdf(path, images, page_size, card_size, positions, *, compact=False):
     pdf = Canvas(str(path), pagesize=page_size, pageCompression=1, invariant=1)
     pdf.setTitle(path.stem)
+    pdf.setViewerPreference('PrintScaling', 'None')
     card_w, card_h = card_size
     for source in images:
         # Reuse a single opaque, native-resolution bitmap for each copy of the flyer.
         # Very long editions can use high-quality JPEG to fit the publication limit.
-        art = source
-        if compact:
-            art = BytesIO()
-            source.save(art, 'JPEG', quality=95, subsampling=0, optimize=True)
-            art.seek(0)
-        image = ImageReader(art)
+        image = pdf_image(source, compact)
         art_w = card_h * source.width / source.height
         for x, top in positions:
             y = page_size[1] - top - card_h

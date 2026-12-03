@@ -10,13 +10,17 @@ import urllib.parse
 import urllib.request
 import uuid
 from pathlib import Path
-from compose import MANIFEST, MAX_PANEL_SPONSORS, PINS, digest, read_manifest, sponsor_slug
+from compose import MANIFEST, MAX_PANEL_SPONSORS, MAX_PDF_BYTES, PINS, WORKSHOP_BACK, digest, read_manifest, sponsor_slug
 from hermes_runtime import resolve_hermes_runtime
 
 ROOT = Path(__file__).resolve().parent
 STATE = Path(os.environ.get('FLYER_STATE_DIR', '/var/lib/vas-flyers'))
 PANEL_ORIGIN = 'https://paneltaller2026.vamosalsantisimo.com'
 DESTINATION = '1QMFs67vBo8rY87oARIVSmxZDd1F-j6fJ'
+PRINT_DESTINATION = '1ZcDdIh78B01zLN1aozl64rwUlJagEtC-'
+PRINT_FORMATS = ('print-11x15', 'print-a4', 'print-oficio', 'print-a4-5', 'print-oficio-7',
+                 'print-a4-5-duplex', 'print-a4-5-duplex-sin-invertir',
+                 'print-oficio-7-duplex', 'print-oficio-7-duplex-sin-invertir')
 OWNERS = {'danysers@gmail.com', 'vamosalsantisimof@gmail.com'}
 API = 'https://www.googleapis.com/drive/v3/files'
 MAX_IMAGE = 4 * 1024 * 1024
@@ -30,12 +34,12 @@ def atomic(path, value):
     temporary.replace(path)
 
 
-def request(url, token=None, data=None, headers=None, limit=8 * 1024 * 1024):
+def request(url, token=None, data=None, headers=None, limit=8 * 1024 * 1024, method=None):
     h = dict(headers or {})
     h.setdefault('User-Agent', 'VamosAlSantisimo-Flyers/2.0')
     if token:
         h['Authorization'] = 'Bearer ' + token
-    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h), timeout=40) as response:
+    with urllib.request.urlopen(urllib.request.Request(url, data=data, headers=h, method=method), timeout=40) as response:
         body = response.read(limit + 1)
         if len(body) > limit:
             raise ValueError('Drive response exceeds size limit')
@@ -54,12 +58,12 @@ def trusted(file):
     return any(o.get('emailAddress', '').lower() in OWNERS for o in file.get('owners', []))
 
 
-def listing(folder, access):
+def listing(folder, access, *, trusted_only=True):
     metadata = json.loads(request(f'{API}/{folder}?fields=id,mimeType,trashed,owners(emailAddress)', access))
     if metadata.get('id') != folder or metadata.get('trashed') or metadata.get('mimeType') != 'application/vnd.google-apps.folder' or not trusted(metadata):
         raise ValueError('Drive folder identity/owner mismatch')
     files, page = [], None
-    while True:
+    for _ in range(10):
         params = {'q': f"'{folder}' in parents and trashed = false", 'pageSize': '100',
                   'fields': 'nextPageToken,files(id,name,mimeType,size,md5Checksum,createdTime,owners(emailAddress),appProperties)'}
         if page:
@@ -71,7 +75,9 @@ def listing(folder, access):
         page = result.get('nextPageToken')
         if not page:
             break
-    return [file for file in files if trusted(file)]
+    else:
+        raise ValueError('Drive folder pagination exceeds limit')
+    return [file for file in files if trusted(file)] if trusted_only else files
 
 
 def valid_logo(file):
@@ -150,16 +156,78 @@ def with_approved_legacy(source, manifest):
     return named
 
 
-def upload(name, data, mime, properties, access):
+def upload(name, data, mime, properties, access, *, folder=DESTINATION, file_id=None):
     boundary = 'vas-' + uuid.uuid4().hex
-    metadata = json.dumps({'name': name, 'parents': [DESTINATION], 'mimeType': mime, 'appProperties': properties}).encode()
+    fields = {'name': name, 'mimeType': mime, 'appProperties': properties}
+    if file_id is None:
+        fields['parents'] = [folder]
+    metadata = json.dumps(fields).encode()
     body = (f'--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n'.encode() + metadata +
             f'\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n'.encode() + data + f'\r\n--{boundary}--\r\n'.encode())
-    result = json.loads(request('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name,size,md5Checksum,appProperties',
-                                access, body, {'Content-Type': f'multipart/related; boundary={boundary}'}))
-    if int(result.get('size', 0)) != len(data) or result.get('md5Checksum') != hashlib.md5(data).hexdigest():
+    path = '/' + urllib.parse.quote(file_id, safe='') if file_id else ''
+    result = json.loads(request(f'https://www.googleapis.com/upload/drive/v3/files{path}?uploadType=multipart&fields=id,name,size,md5Checksum,appProperties',
+                                access, body, {'Content-Type': f'multipart/related; boundary={boundary}'},
+                                method='PATCH' if file_id else 'POST'))
+    if (not re.fullmatch(r'[A-Za-z0-9_-]{10,100}', result.get('id', '')) or
+            (file_id and result['id'] != file_id) or result.get('name') != name or
+            int(result.get('size', 0)) != len(data) or result.get('md5Checksum') != hashlib.md5(data).hexdigest()):
         raise ValueError('Drive upload checksum mismatch')
     return result
+
+
+def mirror_prints(state, access):
+    # Read the already-committed web edition; failures here can be retried without rendering again.
+    commit_id = state['commit']
+    if not re.fullmatch(r'[A-Za-z0-9_-]{10,100}', commit_id):
+        raise ValueError('Invalid print commit ID')
+    commit = json.loads(request(f'{API}/{commit_id}?alt=media', access, limit=32 * 1024))
+    pdfs = [f for f in commit['files'] if f.get('mimeType') == 'application/pdf']
+    prints = {f['format']: f for f in pdfs}
+    if (commit.get('schema') != 3 or commit.get('version') != state.get('version') or
+            len(pdfs) != len(PRINT_FORMATS) or set(prints) != set(PRINT_FORMATS)):
+        raise ValueError('Invalid print commit')
+
+    names = {fmt: f'flyer-evento-{fmt}.pdf' for fmt in PRINT_FORMATS}
+
+    def managed(file, fmt):
+        return (trusted(file) and file.get('name') == names[fmt] and file.get('mimeType') == 'application/pdf' and
+                file.get('appProperties', {}).get('vasType') == 'event-print-current' and
+                file.get('appProperties', {}).get('vasFormat') == fmt and
+                re.fullmatch(r'[A-Za-z0-9_-]{10,100}', file.get('id', '')))
+
+    existing = listing(PRINT_DESTINATION, access, trusted_only=False)
+    if any(f.get('name') == name and not managed(f, fmt) for fmt, name in names.items() for f in existing):
+        raise ValueError('An unmanaged file already uses a reserved print filename')
+    current = {}
+    for fmt, artifact in prints.items():
+        candidates = sorted((f for f in existing if managed(f, fmt)), key=lambda f: (f.get('createdTime', ''), f['id']))
+        previous = candidates[0] if candidates else None
+        if previous and previous.get('md5Checksum') == artifact['md5'] and int(previous.get('size', 0)) == artifact['size']:
+            current[fmt] = previous['id']
+            continue
+        if not re.fullmatch(r'[A-Za-z0-9_-]{10,100}', artifact['id']):
+            raise ValueError('Invalid print file ID')
+        data = request(f'{API}/{artifact["id"]}?alt=media', access, limit=MAX_PDF_BYTES)
+        if (not data.startswith(b'%PDF-') or len(data) != artifact['size'] or
+                hashlib.sha256(data).hexdigest() != artifact['sha256'] or hashlib.md5(data).hexdigest() != artifact['md5']):
+            raise ValueError('Print download checksum mismatch')
+        item = upload(names[fmt], data, 'application/pdf', {'vasType': 'event-print-current', 'vasFormat': fmt},
+                      access, folder=PRINT_DESTINATION, file_id=previous['id'] if previous else None)
+        current[fmt] = item['id']
+
+    verified = listing(PRINT_DESTINATION, access)
+    if not all(any(managed(f, fmt) and f['id'] == current[fmt] and f.get('md5Checksum') == artifact['md5']
+                       and int(f.get('size', 0)) == artifact['size'] for f in verified) for fmt, artifact in prints.items()):
+        raise ValueError('Print folder verification incomplete')
+    # Only our own tagged duplicates may be trashed, after all nine replacements are verified.
+    for f in verified:
+        fmt = f.get('appProperties', {}).get('vasFormat')
+        if fmt in current and managed(f, fmt) and f['id'] != current[fmt]:
+            result = json.loads(request(f'{API}/{f["id"]}?fields=id,trashed', access, b'{"trashed":true}',
+                                        {'Content-Type': 'application/json'}, method='PATCH'))
+            if result.get('id') != f['id'] or result.get('trashed') is not True:
+                raise ValueError('Drive did not confirm duplicate cleanup')
+    state['printMirrored'] = commit_id
 
 
 def run():
@@ -181,6 +249,7 @@ def run():
             atomic(order_path, order)
         revision = hashlib.sha256(json.dumps({
             'manifest': digest(MANIFEST), 'templates': digest(PINS),
+            'printArtwork': digest(MANIFEST.parent / WORKSHOP_BACK), 'compositor': digest(ROOT / 'compose.py'),
             'renderRevision': manifest['renderRevision'], 'mode': mode,
             'logos': [[f['id'], f['md5Checksum'], approved_tile(f, manifest),
                        manifest['backgrounds'].get(sponsor_slug(f.get('name', '')), 'white')] for f in source],
@@ -188,6 +257,9 @@ def run():
         state_path = STATE / 'state.json'
         state = json.loads(state_path.read_text()) if state_path.exists() else {}
         if state.get('published') == revision:
+            if state.get('printMirrored') != state['commit']:
+                mirror_prints(state, token())
+                atomic(state_path, state)
             return
         # A reversion to an older sponsor set is a NEW version, not a rollback.
         # Pending id survives retries/crashes; previous commit distinguishes transitions.
@@ -198,7 +270,10 @@ def run():
         destination = listing(DESTINATION, access)
         committed = next((f for f in destination if f.get('appProperties', {}).get('vasJob') == job_id and f.get('appProperties', {}).get('vasType') == 'event-commit'), None)
         if committed:
-            atomic(state_path, {'published': revision, 'commit': committed['id']})
+            completed = {'published': revision, 'commit': committed['id'], 'version': int(committed['appProperties']['vasVersion'])}
+            atomic(state_path, completed)
+            mirror_prints(completed, access)
+            atomic(state_path, completed)
             return
         job_dir = STATE / 'jobs' / job_id
         job_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -263,11 +338,14 @@ def run():
                 files[-1].update(templateMode=artifact['templateMode'], templateSha256=artifact['templateSha256'])
         # Commit is uploaded last: the web never selects a half-uploaded pair.
         access = token()
-        commit = {'schema': 2, 'version': job['version'], 'job': job_id, 'generatedAt': int(time.time()),
+        commit = {'schema': 3, 'version': job['version'], 'job': job_id, 'generatedAt': int(time.time()),
                   'renderRevision': manifest['renderRevision'], 'files': files}
         uploaded = upload(f'flyers-evento-publicados-v{job["version"]}.json', json.dumps(commit).encode(), 'application/json',
                           {'vasType': 'event-commit', 'vasJob': job_id, 'vasVersion': str(job['version'])}, access)
-        atomic(state_path, {'published': revision, 'version': job['version'], 'commit': uploaded['id']})
+        completed = {'published': revision, 'version': job['version'], 'commit': uploaded['id']}
+        atomic(state_path, completed)
+        mirror_prints(completed, access)
+        atomic(state_path, completed)
         print(f'Published event flyers V{job["version"]}: {len(files)} files, protected pixels verified', flush=True)
 
 

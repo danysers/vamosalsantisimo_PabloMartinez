@@ -20,6 +20,11 @@
 #invite-print-downloads{display:flex;flex-basis:100%;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:10px;font:11px/1.6 var(--sans);color:var(--gold-light)}
 #invite-print-downloads[hidden],[data-print-format][hidden]{display:none}
 #invite-print-downloads a{color:var(--gold-light);text-decoration:underline;text-underline-offset:4px}
+#invite-extra-prints{flex-basis:100%}
+#invite-extra-prints[hidden]{display:none}
+#invite-extra-prints summary{cursor:pointer;font-weight:700}
+#invite-extra-prints p{margin:6px 0}
+#invite-extra-prints ul{margin:0 0 4px;padding-left:1.2em}
 .invite-feature .invite-caption{grid-column:1/-1;font:11px/1.6 var(--sans);letter-spacing:.03em;margin-top:-10px}
 html.invitation-open{overflow:hidden!important}
 .invitation-dialog{width:min(860px,calc(100% - 40px));max-height:calc(100dvh - 40px);padding:0;border:1px solid #d8b57750;border-radius:18px;background:#100d09;color:var(--ink);box-shadow:0 30px 100px #000a;overflow:auto;overscroll-behavior:contain}
