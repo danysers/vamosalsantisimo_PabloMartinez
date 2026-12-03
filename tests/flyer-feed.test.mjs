@@ -17,7 +17,8 @@ function setup({ deferred = false } = {}) {
   const images = [{ src: 'fallback.png' }, { src: 'fallback.png' }]
   const links = [{ href: 'fallback.png' }, { href: 'fallback.png' }]
   const wall = { hidden: true }, more = { replaceChildren() {}, append() {} }, printWrapper = { hidden: true }, events = []
-  const printLinks = ['11x15', 'a4', 'oficio'].map(printFormat => ({ dataset: { printFormat }, hidden: true }))
+  const printLinks = ['11x15', 'a4', 'oficio', 'a4-5', 'oficio-7', 'a4-5-duplex', 'oficio-7-duplex',
+    'a4-5-duplex-sin-invertir', 'oficio-7-duplex-sin-invertir'].map(printFormat => ({ dataset: { printFormat }, hidden: true }))
   let visibility, intersect, requests = 0, payload = { available: true, version: 3, files: [file('historia'), file('muro')] }, fail = false
   const document = { hidden: false,
     querySelectorAll: selector => selector.startsWith('.invite-thumbnail') ? images : selector === '[data-print-format]' ? printLinks : links,
@@ -74,10 +75,24 @@ test('publishes same-version print PDFs alongside the share image', async () => 
   app.payload({ available: true, version: 4, files: [file('historia', 4), file('muro', 4), file('impresion', 4),
     printFile('print-11x15', 4), printFile('print-a4', 4), printFile('print-oficio', 4)] })
   app.refresh(); await settle()
-  assert.equal(app.printLinks.every(link => !link.hidden), true)
+  assert.equal(app.printLinks.slice(0, 3).every(link => !link.hidden), true)
+  assert.equal(app.printLinks.slice(3).every(link => link.hidden), true)
   assert.equal(app.printWrapper.hidden, false)
   assert.ok(app.printLinks[1].href.includes('print-a4-v4-'))
   assert.equal(app.printLinks[1].download, 'flyer-evento-print-a4-v4.pdf')
+})
+
+test('shows all nine print links only for a complete new-style edition', async () => {
+  const app = setup(); await settle()
+  const edition = { available: true, schema: 3, version: 4, files: [file('historia', 4), file('muro', 4), file('impresion', 4),
+    ...app.printLinks.map(link => printFile(`print-${link.dataset.printFormat}`, 4))] }
+  app.payload({ ...edition, files: edition.files.slice(0, -1) })
+  app.refresh(); await settle()
+  assert.equal(app.printWrapper.hidden, true)
+  app.payload(edition)
+  app.refresh(); await settle()
+  assert.equal(app.printLinks.every(link => !link.hidden), true)
+  assert.match(app.printLinks.at(-1).href, /oficio-7-duplex-sin-invertir-v4-/)
 })
 
 test('the public invite card labels the sharing button and all print formats', () => {

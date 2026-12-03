@@ -36,14 +36,25 @@ comprueba firma, tamaño y checksum antes de entregar archivos locales a Hermes;
 Hermes nunca recibe credenciales de la base.
 
 Cada cambio genera `flyer-evento-historia-vN.png`, `flyer-evento-muro-vN.png`,
-una imagen blanca de impresión y tres PDFs (`print-11x15`, `print-a4`,
-`print-oficio`; sufijo `-pN` en las imágenes si hay continuaciones), conservando versiones anteriores. El primer
+una imagen blanca de impresión y nueve PDFs: 11×15, A4 de dos y Oficio de tres;
+además A4 de cinco y Oficio de siete tarjetas de 85×113 mm, cada uno en frente
+solo, doble faz por borde largo y doble faz sin invertir. Cuando hay
+continuaciones se empareja cada frente con el reverso aprobado del Taller.
+Imprimir al 100 %, sin ajustar a la hoja. El primer
 par automático es V3. Una constancia JSON se sube **al final**, después de verificar
 las sumas de los archivos. La web sólo publica pares completos y mantiene el
 último correcto ante errores. El worker de sponsors sincroniza también esos
 pares cada cinco minutos; el colgante, vista previa, descarga y compartir usan
 la misma versión. En “Ayudanos a repartir los flyers” se publican también los
-tres PDFs de impresión de esa misma versión. El modal ofrece además descarga para muro y continuaciones.
+nueve PDFs de impresión de esa misma versión. El modal ofrece además descarga para muro y continuaciones.
+
+La carpeta [PDF de impresión vigentes](https://drive.google.com/drive/folders/1ZcDdIh78B01zLN1aozl64rwUlJagEtC-)
+mantiene un PDF por formato, con nombre y enlace de Drive estables. Después de
+publicar la edición web, el worker verifica y sustituye el contenido de cada
+archivo en esa carpeta. Si se interrumpe, reintenta sin regenerar. Sólo tras
+verificar los nueve archivos se envían a la papelera los duplicados etiquetados
+por este mismo proceso. No se tocan archivos ajenos ni la carpeta que abastece
+el feed web.
 
 ## Instalación Oracle
 

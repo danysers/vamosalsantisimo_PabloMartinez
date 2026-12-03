@@ -8,7 +8,7 @@ export async function GET() {
   try {
     const manifest = JSON.parse(await readFile(join(flyerCacheDir, 'manifest.json'), 'utf8'))
     if (!validFlyerManifest(manifest)) throw new Error('Invalid flyer manifest')
-    return Response.json({ available: true, version: manifest.version,
+    return Response.json({ available: true, version: manifest.version, schema: manifest.schema,
       files: manifest.files.map((file: { format: string; page: number; pages: number; filename: string; name: string; mimeType?: string }) => ({
         format: file.format, page: file.page, pages: file.pages,
         image: `/api/flyers/media/${file.filename}`, name: file.name,

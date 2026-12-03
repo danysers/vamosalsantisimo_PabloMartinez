@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { syncFlyers } from '../scripts/flyer-sync.mjs'
-import { validFlyerCommit, flyerFilenamePattern } from '../lib/flyer-media.mjs'
+import { validFlyerCommit, flyerFilenamePattern, flyerFilename, printFormats } from '../lib/flyer-media.mjs'
 
 const image = Buffer.from('89504e470d0a1a0a0000000d49484452000004380000078000000000', 'hex')
 const md5 = createHash('md5').update(image).digest('hex'), sha256 = createHash('sha256').update(image).digest('hex')
@@ -33,6 +33,18 @@ test('rejects partial, duplicate, wrong-format and path-injection commits', () =
   assert.ok(!validFlyerCommit({ ...good, files: [good.files[0], good.files[0]] }))
   assert.ok(!validFlyerCommit({ ...good, files: [{ ...good.files[0], name: '../../secret.png' }, good.files[1]] }))
   assert.ok(!flyerFilenamePattern.test('../flyer-evento-historia-v3-' + md5 + '.png'))
+})
+
+test('schema 3 requires all nine approved PDF formats and retains schema 2 compatibility', () => {
+  const v2 = makeV2(4)
+  const put = (format, index) => ({ ...v2.files[3], id: `compact_print_${index}`,
+    format, name: `flyer-evento-${format}-v4.pdf` })
+  const v3 = { ...v2, schema: 3, files: [...v2.files.slice(0, 3), ...printFormats.map(put)] }
+  assert.equal(validFlyerCommit(v2), true)
+  assert.equal(validFlyerCommit(v3), true)
+  assert.equal(validFlyerCommit({ ...v3, files: v3.files.slice(0, -1) }), false)
+  assert.equal(validFlyerCommit({ ...v3, schema: 2 }), false)
+  assert.ok(v3.files.every(file => flyerFilenamePattern.test(flyerFilename(file))))
 })
 
 test('only publishes a complete verified pair; failed next version leaves last good manifest', async t => {
