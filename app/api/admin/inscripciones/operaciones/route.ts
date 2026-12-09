@@ -15,9 +15,11 @@ export async function PATCH(request: NextRequest) {
     try {input=await readSmallJson(request,12*1024)}catch{return privateReply({error:'Solicitud inválida o demasiado grande.'},400)}
     const result=await editRegistrationOperations(getDb(),operator.eventSlug,operator.operatorId,input)
     return privateReply(result.body,result.code)
-  }catch{
+  }catch(error){
     const correlation=randomUUID()
-    console.error(JSON.stringify({event:'admin_registration_operations_failed',correlation}))
+    // Keep secrets, SQL and provider response bodies out of logs; the class
+    // name plus correlation is enough to locate the failure safely.
+    console.error(JSON.stringify({event:'admin_registration_operations_failed',correlation,errorType:error instanceof Error?error.name:'unknown'}))
     return privateReply({error:'No pudimos completar la corrección. Recargá la ficha antes de reintentar.',correlation},503)
   }
 }

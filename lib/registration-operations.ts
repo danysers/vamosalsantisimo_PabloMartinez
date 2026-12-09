@@ -139,10 +139,13 @@ export async function editRegistrationOperations(db: Db, eventSlug: string, oper
       if(jobs.rows.some(j=>j.status==='sending'))fail(409,'Hay un correo en envío. Reintentá cuando termine.')
       const previousAdmission=input.undoAdmission?(await tx.execute(sql`SELECT scanned_at,scanned_by,entry_point FROM check_ins WHERE registration_id=${s.id} FOR UPDATE`)).rows[0]||null:null
       if(financial&&p?.source==='mercado_pago'&&p.provider_order_id&&['created','pending','review'].includes(p.status)) {
-        const config=mercadoPagoConfig(false)
-        assertOrderEnvironment(p.provider_order_id,config.liveMode)
-        const expected={orderId:p.provider_order_id,externalReference:p.external_reference!,amountMinor:p.amount_minor!,sellerUserId:config.sellerUserId,applicationId:config.applicationId,liveMode:config.liveMode}
         try {
+          // Config/environment checks must follow the same safe failure path as
+          // provider reads. Otherwise an unset token or test/live mismatch
+          // escapes as an opaque 503 before the correction can be explained.
+          const config=mercadoPagoConfig(false)
+          assertOrderEnvironment(p.provider_order_id,config.liveMode)
+          const expected={orderId:p.provider_order_id,externalReference:p.external_reference!,amountMinor:p.amount_minor!,sellerUserId:config.sellerUserId,applicationId:config.applicationId,liveMode:config.liveMode}
           let state=inspectUnpaidCheckoutOrder(await provider.load(p.provider_order_id),expected)
           if(!state.canceled) {
             const key=createHash('sha256').update('admin-cancel:'+p.id).digest('hex')

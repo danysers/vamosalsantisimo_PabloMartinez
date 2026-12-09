@@ -30,7 +30,7 @@ export default function RegistrationOperationsEditor({reference,state,blocked,re
       void _amount;void _paid;void _fee
       const response=await fetch('/api/admin/inscripciones/operaciones',{method:'PATCH',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload as RegistrationOperationInput)})
       const result=await response.json()
-      if(!response.ok){setError(result.error||'No se pudo guardar.');if(response.status===409)setUncertain(true);return}
+      if(!response.ok){setError(`${result.error||'No se pudo guardar.'}${typeof result.correlation==='string'?` Código de consulta: ${result.correlation}.`:''}`);if(response.status===409||response.status>=500)setUncertain(true);return}
       saved=true;close();await refresh();setMessage('Gestión actualizada. Se conservó el historial.'+(result.emailsQueued?' Acreditación en cola de envío.':''))
     }catch{setError(saved?'La corrección se guardó. Recargá la ficha.':'No pudimos confirmar el guardado. Recargá la ficha antes de reintentar.');setUncertain(true)}finally{setBusy(false)}
   }
