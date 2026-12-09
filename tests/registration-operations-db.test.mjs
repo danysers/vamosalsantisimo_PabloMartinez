@@ -154,6 +154,26 @@ test('administrative operations preserve payment facts and enforce owner, replay
       assert.match(result.body.error,/No se pudo cerrar el enlace de Mercado Pago/)
       assert.equal((await read(reference)).paymentMethod,'mercado_pago','failed preflight must leave payment unchanged')
     })
+    await t.test('expired order detail 404 recovers only from verified search evidence and retains pending payment history',async()=>{
+      const {CheckoutOrderNotFoundError}=await import('../lib/mercado-pago-client.ts')
+      const reference=await enroll('mercado_pago')
+      const p=(await pool.query('SELECT p.* FROM payment_attempts p JOIN registrations r ON r.id=p.registration_id WHERE r.reference=$1',[reference])).rows[0]
+      await pool.query('UPDATE payment_attempts SET provider_order_id=$1 WHERE id=$2',['ORD1234567890',p.id])
+      const input=await payload(reference,{paymentMethod:'bank_transfer',feeMinor:0,confirmPayment:true})
+      let checks=0
+      const provider={load:async()=>{throw new CheckoutOrderNotFoundError()},cancel:async()=>{throw Error('expired orders must not be canceled again')},expired:async(expected,date)=>{
+        checks++;assert.equal(expected.orderId,'ORD1234567890');assert.equal(expected.externalReference,p.external_reference);assert.ok(date);return false
+      }}
+      assert.equal((await editRegistrationOperations(db,slug,owner.id,input,provider)).code,409)
+      assert.equal((await read(reference)).paymentMethod,'mercado_pago')
+      assert.equal((await editRegistrationOperations(db,slug,owner.id,input,{...provider,load:async()=>{throw Error('provider unavailable')}})).code,409)
+      assert.equal(checks,1,'ordinary errors must not activate 404 recovery')
+      const result=await editRegistrationOperations(db,slug,owner.id,input,{...provider,expired:async()=>true})
+      assert.equal(result.code,200,JSON.stringify(result.body))
+      const state=await read(reference);assert.equal(state.paymentMethod,'bank_transfer');assert.equal(state.paymentStatus,'pending');assert.equal(state.paidAmountMinor,0)
+      assert.ok((await pool.query('SELECT superseded_by_admin FROM payment_attempts WHERE id=$1',[p.id])).rows[0].superseded_by_admin)
+      assert.equal((await pool.query('SELECT changes FROM registration_admin_changes WHERE id=$1',[input.requestId])).rows[0].changes.checkoutVerification,'expired_search')
+    })
     await t.test('legacy unpriced cash permits registration edits without inventing a charge',async()=>{
       await pool.query('UPDATE workshop_payment_settings SET on_site_price_minor=NULL WHERE workshop_id=$1',[workshop.id])
       const reference=await enroll('on_site')

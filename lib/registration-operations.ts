@@ -6,12 +6,14 @@ import { registrationOperationSchema } from './registration-operations-policy'
 import { issueAccreditationAfterApproval } from './accreditation-workflow'
 import { fetchCheckoutProOrder, cancelCheckoutProOrder, mercadoPagoConfig, assertOrderEnvironment } from './mercado-pago-client'
 import { inspectUnpaidCheckoutOrder } from './checkout-method-contract'
+import { confirmExpiredCheckoutOrder } from './expired-checkout'
+import { CheckoutOrderNotFoundError } from './mercado-pago-client'
 
 type Db = ReturnType<typeof getDb>
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 type Attempt = { id: string; registration_id: string; source: string; reported_source: string | null; status: string;
   amount_minor: number | null; paid_amount_minor: number; provider_fee_minor: number; reported_fee_minor: number;
-  manual_reference: string | null; provider_order_id: string | null; external_reference: string | null; admin_change_id: string | null }
+  manual_reference: string | null; provider_order_id: string | null; external_reference: string | null; admin_change_id: string | null; created_at: string }
 type Allocation = { registration_id: string; lot_id: string; lot_number: number; base_amount_minor: number | null; due_amount_minor: number | null }
 type State = { id: string; workshop_id: string; status: string; current: boolean; intake: boolean; version: string;
   registered_at: string; accreditation_blocked: boolean; waived: boolean; assisted: boolean; credential: string | null; admitted: boolean;
@@ -59,7 +61,7 @@ class OperationError extends Error {
 function fail(code: number, message: string): never { throw new OperationError(code,message) }
 
 export async function editRegistrationOperations(db: Db, eventSlug: string, operatorId: string, data: unknown,
-  provider = { load: fetchCheckoutProOrder, cancel: cancelCheckoutProOrder }) {
+  provider: {load: typeof fetchCheckoutProOrder; cancel: typeof cancelCheckoutProOrder; expired?: typeof confirmExpiredCheckoutOrder} = { load: fetchCheckoutProOrder, cancel: cancelCheckoutProOrder, expired: confirmExpiredCheckoutOrder }) {
   const parsed = registrationOperationSchema.safeParse(data)
   if (!parsed.success) return { code:400, body:{ error:parsed.error.issues[0]?.code==='custom' ? parsed.error.issues[0].message : 'Revisá los datos de gestión y el motivo.' } }
   const input=parsed.data, hash=createHash('sha256').update(JSON.stringify(input)).digest('hex')
@@ -138,6 +140,7 @@ export async function editRegistrationOperations(db: Db, eventSlug: string, oper
       const jobs=await tx.execute(sql`SELECT status FROM email_outbox WHERE registration_id=ANY(${affectedIds}::uuid[]) AND status IN('queued','failed','sending') FOR UPDATE`)
       if(jobs.rows.some(j=>j.status==='sending'))fail(409,'Hay un correo en envío. Reintentá cuando termine.')
       const previousAdmission=input.undoAdmission?(await tx.execute(sql`SELECT scanned_at,scanned_by,entry_point FROM check_ins WHERE registration_id=${s.id} FOR UPDATE`)).rows[0]||null:null
+      let checkoutVerification: 'detail'|'expired_search'|null=null
       if(financial&&p?.source==='mercado_pago'&&p.provider_order_id&&['created','pending','review'].includes(p.status)) {
         try {
           // Config/environment checks must follow the same safe failure path as
@@ -146,11 +149,18 @@ export async function editRegistrationOperations(db: Db, eventSlug: string, oper
           const config=mercadoPagoConfig(false)
           assertOrderEnvironment(p.provider_order_id,config.liveMode)
           const expected={orderId:p.provider_order_id,externalReference:p.external_reference!,amountMinor:p.amount_minor!,sellerUserId:config.sellerUserId,applicationId:config.applicationId,liveMode:config.liveMode}
-          let state=inspectUnpaidCheckoutOrder(await provider.load(p.provider_order_id),expected)
+          async function readCheckout() {
+            try {const result=inspectUnpaidCheckoutOrder(await provider.load(expected.orderId),expected);checkoutVerification='detail';return result}
+            catch(error) {
+              if(!(error instanceof CheckoutOrderNotFoundError) || !provider.expired || !await provider.expired(expected,p!.created_at)) throw error
+              checkoutVerification='expired_search';return {canceled:true}
+            }
+          }
+          let state=await readCheckout()
           if(!state.canceled) {
             const key=createHash('sha256').update('admin-cancel:'+p.id).digest('hex')
             await provider.cancel(p.provider_order_id,`${key.slice(0,8)}-${key.slice(8,12)}-5${key.slice(13,16)}-a${key.slice(17,20)}-${key.slice(20,32)}`)
-            state=inspectUnpaidCheckoutOrder(await provider.load(p.provider_order_id),expected)
+            state=await readCheckout()
           }
           if(!state.canceled)fail(409,'Mercado Pago todavía no confirmó el cierre del enlace anterior.')
         } catch { fail(409,'No se pudo cerrar el enlace de Mercado Pago. Consultá el estado del proveedor y recargá la ficha antes de corregir el pago.') }
@@ -158,7 +168,7 @@ export async function editRegistrationOperations(db: Db, eventSlug: string, oper
       const newId=financial&&input.paymentMethod!=='none'?randomUUID():null
       const fields=['estado de inscripción','fecha registrada',...(financial?['medio y estado de pago','importes']:[]),...(input.qrAction!=='keep'?['acreditación']:[]),...(input.waiver!=='keep'?['exención']:[]),...(input.undoAdmission?['ingreso']:[])]
       await tx.execute(sql`INSERT INTO registration_admin_changes(id,registration_id,operator_id,payload_hash,previous_attempt_id,new_attempt_id,reason,changes)
-        VALUES(${input.requestId},${s.id},${operatorId},${hash},${financial?p?.id||null:null},${newId},${input.reason},${JSON.stringify({fields,before:{status:s.status,method,paymentStatus:p?.status,amount:p?.amount_minor,paid:p?.paid_amount_minor,registeredAt:iso(s.registered_at),waived:s.waived,blocked:s.accreditation_blocked,admitted:s.admitted,previousAdmission},after:{...input,version:undefined,requestId:undefined,reference:undefined},members:affected.length})}::jsonb)`)
+        VALUES(${input.requestId},${s.id},${operatorId},${hash},${financial?p?.id||null:null},${newId},${input.reason},${JSON.stringify({fields,checkoutVerification,before:{status:s.status,method,paymentStatus:p?.status,amount:p?.amount_minor,paid:p?.paid_amount_minor,registeredAt:iso(s.registered_at),waived:s.waived,blocked:s.accreditation_blocked,admitted:s.admitted,previousAdmission},after:{...input,version:undefined,requestId:undefined,reference:undefined},members:affected.length})}::jsonb)`)
       if(financial&&p)await tx.execute(sql`UPDATE payment_attempts SET superseded_by_admin=${input.requestId},updated_at=now() WHERE id=${p.id}`)
       if(newId) {
         const source=input.paymentMethod==='mercado_pago'&&!['created','pending'].includes(input.paymentStatus)?'manual':input.paymentMethod
