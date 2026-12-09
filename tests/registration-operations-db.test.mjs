@@ -43,7 +43,7 @@ test('administrative operations preserve payment facts and enforce owner, replay
     await t.test('owner can correct every registration status without consulting MP, approving money or issuing QR',async()=>{
       const reference=await enroll('mercado_pago')
       const before=(await pool.query('SELECT p.* FROM payment_attempts p JOIN registrations r ON r.id=p.registration_id WHERE r.reference=$1',[reference])).rows[0]
-      await pool.query('UPDATE payment_attempts SET provider_order_id=$1 WHERE id=$2',['ORD1234567890',before.id])
+      await pool.query('UPDATE payment_attempts SET provider_order_id=$1 WHERE id=$2',['ORD9991234567',before.id])
       const provider={load:async()=>{throw Error('status-only edits must not read Mercado Pago')},cancel:async()=>{throw Error('status-only edits must not cancel Mercado Pago')}}
       for(const registrationStatus of ['waiting','confirmed','review','cancelled','pending']) {
         const result=await editRegistrationOperations(db,slug,owner.id,await payload(reference,{registrationStatus}),provider)
