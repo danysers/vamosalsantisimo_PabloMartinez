@@ -51,6 +51,8 @@ export async function createCheckoutProOrder(input: CheckoutOrderInput, idempote
   return order
 }
 
+export class CheckoutOrderNotFoundError extends Error {}
+
 export async function fetchCheckoutProOrder(orderId: string): Promise<unknown> {
   const { accessToken, liveMode } = mercadoPagoConfig(false)
   assertOrderEnvironment(orderId, liveMode)
@@ -58,6 +60,10 @@ export async function fetchCheckoutProOrder(orderId: string): Promise<unknown> {
     headers: { Authorization: `Bearer ${accessToken}`, Accept: 'application/json' },
     cache: 'no-store', signal: AbortSignal.timeout(8000),
   })
+  if (response.status===404) {
+    const body=await response.json() as {errors?:{code?:unknown}[]}
+    if(body.errors?.some(e=>e.code==='order_not_found')) throw new CheckoutOrderNotFoundError('Order detail not found')
+  }
   if (!response.ok) throw new Error('Payment verification unavailable')
   return response.json()
 }

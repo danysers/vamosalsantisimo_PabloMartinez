@@ -33,13 +33,26 @@ test('administrative operations preserve payment facts and enforce owner, replay
     const edit=async data=>{try{return await editRegistrationOperations(db,slug,owner.id,data)}catch(error){throw new Error(error.cause?.message||error.message)}}
     const ref=await enroll(),original=(await pool.query('SELECT p.* FROM payment_attempts p JOIN registrations r ON r.id=p.registration_id WHERE r.reference=$1',[ref])).rows[0]
     let approvedCredential
-    await t.test('owner only, strict data and stale version; unpaid confirmation rolls back',async()=>{
+    await t.test('owner only, strict data and stale version',async()=>{
       const input=await payload(ref)
       assert.equal((await editRegistrationOperations(db,slug,limited.id,input)).code,403)
       assert.equal((await edit({...input,providerStatus:'accredited'})).code,400)
       assert.equal((await edit({...input,version:'0'.repeat(32)})).code,409)
-      assert.equal((await edit({...input,registrationStatus:'confirmed'})).code,400)
       assert.equal((await pool.query('SELECT count(*)::int n FROM registration_admin_changes WHERE registration_id=$1',[original.registration_id])).rows[0].n,0)
+    })
+    await t.test('owner can correct every registration status without consulting MP, approving money or issuing QR',async()=>{
+      const reference=await enroll('mercado_pago')
+      const before=(await pool.query('SELECT p.* FROM payment_attempts p JOIN registrations r ON r.id=p.registration_id WHERE r.reference=$1',[reference])).rows[0]
+      await pool.query('UPDATE payment_attempts SET provider_order_id=$1 WHERE id=$2',['ORD9991234567',before.id])
+      const provider={load:async()=>{throw Error('status-only edits must not read Mercado Pago')},cancel:async()=>{throw Error('status-only edits must not cancel Mercado Pago')}}
+      for(const registrationStatus of ['waiting','confirmed','review','cancelled','pending']) {
+        const result=await editRegistrationOperations(db,slug,owner.id,await payload(reference,{registrationStatus}),provider)
+        assert.equal(result.code,200,JSON.stringify(result.body))
+        const state=await read(reference);assert.equal(state.registrationStatus,registrationStatus);assert.equal(state.paymentMethod,'mercado_pago');assert.equal(state.paymentStatus,'pending');assert.equal(state.paidAmountMinor,0)
+      }
+      const row=(await pool.query('SELECT superseded_by_admin FROM payment_attempts WHERE id=$1',[before.id])).rows[0];assert.equal(row.superseded_by_admin,null)
+      assert.equal((await pool.query('SELECT count(*)::int n FROM accreditation_credentials WHERE registration_id=$1',[before.registration_id])).rows[0].n,0)
+      assert.equal((await issueAccreditation(db,{registrationId:before.registration_id,eventSlug:slug,operatorId:owner.id})).code,409)
     })
     await t.test('correct and approve amount once, keep original transaction, issue one QR without sending mail',async()=>{
       const before=(await pool.query("SELECT count(*)::int n FROM email_outbox WHERE registration_id=$1 AND kind='accreditation_ready'",[original.registration_id])).rows[0].n
@@ -93,12 +106,13 @@ test('administrative operations preserve payment facts and enforce owner, replay
       assert.equal(change.changes.before.previousAdmission.entry_point,'Prueba local')
       assert.ok(change.changes.before.previousAdmission.scanned_at)
     })
-    await t.test('none plus a waiver enables free accreditation; revoke or in-flight mail conflicts roll back',async()=>{
+    await t.test('waiver revocation preserves administrative status but removes QR eligibility; in-flight mail conflicts roll back',async()=>{
       const free=await enroll(),id=(await pool.query('SELECT id FROM registrations WHERE reference=$1',[free])).rows[0].id
       assert.equal((await edit(await payload(free,{paymentMethod:'none',amountMinor:null,registrationStatus:'confirmed',waiver:'grant',confirmPayment:true}))).code,200)
       assert.equal((await read(free)).waived,true)
-      assert.equal((await edit(await payload(free,{waiver:'revoke'}))).code,400)
-      assert.equal((await read(free)).waived,true)
+      assert.equal((await edit(await payload(free,{waiver:'revoke'}))).code,200)
+      assert.equal((await read(free)).waived,false)
+      assert.equal((await issueAccreditation(db,{registrationId:id,eventSlug:slug,operatorId:owner.id})).code,409)
       await pool.query("INSERT INTO email_outbox(dedupe_key,kind,to_email,registration_id,status) VALUES($1,'registration_received','fake@example.invalid',$2,'sending')",[randomUUID(),id])
       assert.equal((await edit(await payload(free,{registrationStatus:'cancelled'}))).code,409)
       assert.equal((await read(free)).registrationStatus,'confirmed')
@@ -143,6 +157,36 @@ test('administrative operations preserve payment facts and enforce owner, replay
       order.status='created'
       const changed=await editRegistrationOperations(db,slug,owner.id,input,provider)
       assert.equal(changed.code,200,JSON.stringify(changed.body));assert.equal(cancellations,1);assert.equal((await read(reference)).paymentMethod,'bank_transfer')
+    })
+    await t.test('checkout configuration/environment failures are returned as safe conflicts, not opaque exceptions',async()=>{
+      const reference=await enroll('mercado_pago')
+      const p=(await pool.query('SELECT p.* FROM payment_attempts p JOIN registrations r ON r.id=p.registration_id WHERE r.reference=$1',[reference])).rows[0]
+      await pool.query('UPDATE payment_attempts SET provider_order_id=$1 WHERE id=$2',['ORDTST1234567890',p.id])
+      const input=await payload(reference,{paymentMethod:'bank_transfer',feeMinor:0,confirmPayment:true})
+      const result=await editRegistrationOperations(db,slug,owner.id,input,{load:async()=>{throw new Error('must not contact provider')},cancel:async()=>{throw new Error('must not contact provider')}})
+      assert.equal(result.code,409,JSON.stringify(result.body))
+      assert.match(result.body.error,/No se pudo cerrar el enlace de Mercado Pago/)
+      assert.equal((await read(reference)).paymentMethod,'mercado_pago','failed preflight must leave payment unchanged')
+    })
+    await t.test('expired order detail 404 recovers only from verified search evidence and retains pending payment history',async()=>{
+      const {CheckoutOrderNotFoundError}=await import('../lib/mercado-pago-client.ts')
+      const reference=await enroll('mercado_pago')
+      const p=(await pool.query('SELECT p.* FROM payment_attempts p JOIN registrations r ON r.id=p.registration_id WHERE r.reference=$1',[reference])).rows[0]
+      await pool.query('UPDATE payment_attempts SET provider_order_id=$1 WHERE id=$2',['ORD1234567890',p.id])
+      const input=await payload(reference,{paymentMethod:'bank_transfer',feeMinor:0,confirmPayment:true})
+      let checks=0
+      const provider={load:async()=>{throw new CheckoutOrderNotFoundError()},cancel:async()=>{throw Error('expired orders must not be canceled again')},expired:async(expected,date)=>{
+        checks++;assert.equal(expected.orderId,'ORD1234567890');assert.equal(expected.externalReference,p.external_reference);assert.ok(date);return false
+      }}
+      assert.equal((await editRegistrationOperations(db,slug,owner.id,input,provider)).code,409)
+      assert.equal((await read(reference)).paymentMethod,'mercado_pago')
+      assert.equal((await editRegistrationOperations(db,slug,owner.id,input,{...provider,load:async()=>{throw Error('provider unavailable')}})).code,409)
+      assert.equal(checks,1,'ordinary errors must not activate 404 recovery')
+      const result=await editRegistrationOperations(db,slug,owner.id,input,{...provider,expired:async()=>true})
+      assert.equal(result.code,200,JSON.stringify(result.body))
+      const state=await read(reference);assert.equal(state.paymentMethod,'bank_transfer');assert.equal(state.paymentStatus,'pending');assert.equal(state.paidAmountMinor,0)
+      assert.ok((await pool.query('SELECT superseded_by_admin FROM payment_attempts WHERE id=$1',[p.id])).rows[0].superseded_by_admin)
+      assert.equal((await pool.query('SELECT changes FROM registration_admin_changes WHERE id=$1',[input.requestId])).rows[0].changes.checkoutVerification,'expired_search')
     })
     await t.test('legacy unpriced cash permits registration edits without inventing a charge',async()=>{
       await pool.query('UPDATE workshop_payment_settings SET on_site_price_minor=NULL WHERE workshop_id=$1',[workshop.id])

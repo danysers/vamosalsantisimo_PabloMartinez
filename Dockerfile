@@ -2,7 +2,7 @@ ARG NODE_IMAGE=node:22.23.5-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be3
 FROM ${NODE_IMAGE} AS dependencies
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN npm install -g pnpm@11.27.1
+RUN corepack enable && corepack install --global pnpm@11.27.1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches ./patches
 RUN --mount=type=cache,id=vas-pnpm-store,target=/pnpm/store \
@@ -11,8 +11,8 @@ RUN --mount=type=cache,id=vas-pnpm-store,target=/pnpm/store \
 FROM dependencies AS build
 COPY . .
 ENV NEXT_BUILD_CPUS=1 NODE_OPTIONS=--max-old-space-size=3072 RAYON_NUM_THREADS=1
-# Run the package script with the dependencies from the frozen install above.
-RUN npm run build
+# Use the frozen install above; do not reinstall when its cache mount is absent.
+RUN pnpm --config.verifyDepsBeforeRun=false run build
 
 FROM dependencies AS production-dependencies
 RUN --mount=type=cache,id=vas-pnpm-store,target=/pnpm/store \
@@ -35,7 +35,21 @@ RUN node scripts/strip-runtime-tools.mjs && mkdir -p .next/cache/traffic-guard &
 # QUIC APIs). Keep the patched compression libraries and C++ runtimes needed by
 # Node/native modules, with their package records for image scanning.
 FROM gcr.io/distroless/cc-debian13:nonroot@sha256:29ee70762214fe8190cea04ef1c0a84a8365879e047ce8f911ae5a5ab2355fa2 AS cc-runtime
+
+# Distroless has not yet incorporated Debian's glibc security update. Overlay
+# only the signed libc6 package, including its actual dpkg record for scanning.
+# Do not add apt, a shell, or the rest of this build stage to the runtime.
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS patched-libc
+RUN apt-get update && apt-get install -y --no-install-recommends libc6=2.41-12+deb13u6 \
+    && test "$(dpkg-query -W -f='${Version}' libc6)" = '2.41-12+deb13u6' \
+    && mkdir -p /patched/var/lib/dpkg/status.d \
+    && dpkg-query -L libc6 | while IFS= read -r file; do \
+        if [ -f "$file" ] || [ -L "$file" ]; then cp -a --parents "$file" /patched; fi; \
+       done \
+    && dpkg-query -s libc6 > /patched/var/lib/dpkg/status.d/libc6
+
 FROM gcr.io/distroless/base-nossl-debian13:nonroot@sha256:4006ac92504be607b70de01d1f64f38288c69fcd8faa820f6d3aed266ea32ac5
+COPY --from=patched-libc /patched/ /
 WORKDIR /app
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1 HOSTNAME=0.0.0.0 PORT=3000
 COPY --from=runtime-files /usr/local/bin/node /usr/local/bin/node

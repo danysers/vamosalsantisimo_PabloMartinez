@@ -23,7 +23,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: '22.23.5'
-      - run: npm install --global pnpm@11.27.1
+      - run: corepack enable && corepack install --global pnpm@11.27.1
       - run: pnpm install --frozen-lockfile
       - run: pnpm audit --prod
       # Both installed development versions disable extglobs via pnpm patches.
