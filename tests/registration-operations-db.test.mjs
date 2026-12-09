@@ -33,13 +33,26 @@ test('administrative operations preserve payment facts and enforce owner, replay
     const edit=async data=>{try{return await editRegistrationOperations(db,slug,owner.id,data)}catch(error){throw new Error(error.cause?.message||error.message)}}
     const ref=await enroll(),original=(await pool.query('SELECT p.* FROM payment_attempts p JOIN registrations r ON r.id=p.registration_id WHERE r.reference=$1',[ref])).rows[0]
     let approvedCredential
-    await t.test('owner only, strict data and stale version; unpaid confirmation rolls back',async()=>{
+    await t.test('owner only, strict data and stale version',async()=>{
       const input=await payload(ref)
       assert.equal((await editRegistrationOperations(db,slug,limited.id,input)).code,403)
       assert.equal((await edit({...input,providerStatus:'accredited'})).code,400)
       assert.equal((await edit({...input,version:'0'.repeat(32)})).code,409)
-      assert.equal((await edit({...input,registrationStatus:'confirmed'})).code,400)
       assert.equal((await pool.query('SELECT count(*)::int n FROM registration_admin_changes WHERE registration_id=$1',[original.registration_id])).rows[0].n,0)
+    })
+    await t.test('owner can correct every registration status without consulting MP, approving money or issuing QR',async()=>{
+      const reference=await enroll('mercado_pago')
+      const before=(await pool.query('SELECT p.* FROM payment_attempts p JOIN registrations r ON r.id=p.registration_id WHERE r.reference=$1',[reference])).rows[0]
+      await pool.query('UPDATE payment_attempts SET provider_order_id=$1 WHERE id=$2',['ORD1234567890',before.id])
+      const provider={load:async()=>{throw Error('status-only edits must not read Mercado Pago')},cancel:async()=>{throw Error('status-only edits must not cancel Mercado Pago')}}
+      for(const registrationStatus of ['waiting','confirmed','review','cancelled','pending']) {
+        const result=await editRegistrationOperations(db,slug,owner.id,await payload(reference,{registrationStatus}),provider)
+        assert.equal(result.code,200,JSON.stringify(result.body))
+        const state=await read(reference);assert.equal(state.registrationStatus,registrationStatus);assert.equal(state.paymentMethod,'mercado_pago');assert.equal(state.paymentStatus,'pending');assert.equal(state.paidAmountMinor,0)
+      }
+      const row=(await pool.query('SELECT superseded_by_admin FROM payment_attempts WHERE id=$1',[before.id])).rows[0];assert.equal(row.superseded_by_admin,null)
+      assert.equal((await pool.query('SELECT count(*)::int n FROM accreditation_credentials WHERE registration_id=$1',[before.registration_id])).rows[0].n,0)
+      assert.equal((await issueAccreditation(db,{registrationId:before.registration_id,eventSlug:slug,operatorId:owner.id})).code,409)
     })
     await t.test('correct and approve amount once, keep original transaction, issue one QR without sending mail',async()=>{
       const before=(await pool.query("SELECT count(*)::int n FROM email_outbox WHERE registration_id=$1 AND kind='accreditation_ready'",[original.registration_id])).rows[0].n
@@ -93,12 +106,13 @@ test('administrative operations preserve payment facts and enforce owner, replay
       assert.equal(change.changes.before.previousAdmission.entry_point,'Prueba local')
       assert.ok(change.changes.before.previousAdmission.scanned_at)
     })
-    await t.test('none plus a waiver enables free accreditation; revoke or in-flight mail conflicts roll back',async()=>{
+    await t.test('waiver revocation preserves administrative status but removes QR eligibility; in-flight mail conflicts roll back',async()=>{
       const free=await enroll(),id=(await pool.query('SELECT id FROM registrations WHERE reference=$1',[free])).rows[0].id
       assert.equal((await edit(await payload(free,{paymentMethod:'none',amountMinor:null,registrationStatus:'confirmed',waiver:'grant',confirmPayment:true}))).code,200)
       assert.equal((await read(free)).waived,true)
-      assert.equal((await edit(await payload(free,{waiver:'revoke'}))).code,400)
-      assert.equal((await read(free)).waived,true)
+      assert.equal((await edit(await payload(free,{waiver:'revoke'}))).code,200)
+      assert.equal((await read(free)).waived,false)
+      assert.equal((await issueAccreditation(db,{registrationId:id,eventSlug:slug,operatorId:owner.id})).code,409)
       await pool.query("INSERT INTO email_outbox(dedupe_key,kind,to_email,registration_id,status) VALUES($1,'registration_received','fake@example.invalid',$2,'sending')",[randomUUID(),id])
       assert.equal((await edit(await payload(free,{registrationStatus:'cancelled'}))).code,409)
       assert.equal((await read(free)).registrationStatus,'confirmed')

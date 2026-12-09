@@ -37,6 +37,7 @@ export default function RegistrationOperationsEditor({reference,state,blocked,re
   return <section className="admin-card admin-operations"><p className="admin-card-eyebrow">Control del administrador</p><h2>Estado, pago y acreditación</h2>
     {!editing&&<><p>Corregí el estado de inscripción, el medio de pago, los importes, la fecha, la exención y el QR.</p><button className="button button-gold" disabled={blocked} onClick={()=>{setForm(draft(state));setError('');setMessage('');setUncertain(false);setEditing(true);onEditing(true)}}>Editar estado, pago y acreditación</button></>}
     {message&&<p role="status">{message}</p>}{error&&<p role="alert">{error}</p>}{uncertain&&<button className="button button-outline" onClick={()=>window.location.reload()}>Recargar ficha</button>}
+    {editing&&<p>El estado de inscripción se puede corregir sin aprobar el pago. El QR y la acreditación siguen requiriendo un pago verificado o una exención.</p>}
     {editing&&<form onSubmit={save}><fieldset className="admin-detail-fieldset" disabled={busy||uncertain}><legend>Gestión de la inscripción</legend><div className="admin-form-grid">
       <label>Estado de inscripción<select value={form.registrationStatus} onChange={e=>update('registrationStatus',e.target.value)}>{statuses.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
       <label>Fecha y hora registrada (Argentina)<input type="datetime-local" required value={form.registeredAt} onChange={e=>update('registeredAt',e.target.value)}/></label>

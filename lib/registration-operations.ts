@@ -109,7 +109,8 @@ export async function editRegistrationOperations(db: Db, eventSlug: string, oper
       if(rows.rows.length!==affected.length||rows.rows.some(r=>!r.current))fail(409,'El grupo contiene registros archivados, eliminados o históricos. Revisalos primero.')
       const nextPaid=input.paymentMethod!=='none'&&input.paymentStatus==='approved'&&input.paidAmountMinor>=(input.amountMinor||0)
       const nextWaived=input.waiver==='grant'||(input.waiver==='keep'&&s.waived)
-      if(input.registrationStatus==='confirmed'&&!nextPaid&&!nextWaived&&!s.assisted)fail(400,'Para confirmar, aprobá el pago o autorizá una exención.')
+      // Owner status corrections do not approve money or make an unpaid person QR-eligible.
+      if(input.qrAction==='reissue'&&!nextPaid&&!nextWaived&&!s.assisted)fail(400,'Para emitir un QR, verificá el pago o autorizá una exención.')
       if(input.qrAction==='reissue'&&input.registrationStatus!=='confirmed')fail(400,'Primero seleccioná una inscripción confirmada para emitir el QR.')
       if(input.qrAction==='reissue'&&input.paymentMethod==='on_site'&&!nextWaived&&!s.assisted)fail(400,'Ventanilla no entrega volante. Usá la gestión de ingreso en recepción.')
       if(input.paymentMethod!=='none'&&financial&&(input.amountMinor||0)-input.feeMinor<members.length)fail(400,'El importe debe permitir asignar al menos un centavo a cada integrante.')

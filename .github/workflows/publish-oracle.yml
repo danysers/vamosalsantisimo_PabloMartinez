@@ -4,6 +4,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      panel_only:
+        description: Publish only the immutable image tag, without updating public latest
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,7 +41,6 @@ jobs:
           push: false
           platforms: linux/arm64
           tags: |
-            ghcr.io/danysers/vamosalsantisimo-pablomartinez:latest
             ghcr.io/danysers/vamosalsantisimo-pablomartinez:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -54,9 +58,12 @@ jobs:
           jq -r '.Results[].Vulnerabilities[]? | [.Severity, .VulnerabilityID, .PkgName, .InstalledVersion, (.FixedVersion // "")] | @tsv' trivy-runtime.json
           jq -e 'all(.Results[].Vulnerabilities[]?; .Severity != "HIGH" and .Severity != "CRITICAL")' trivy-runtime.json
       - name: Publish verified image
-        if: github.ref == 'refs/heads/main'
+        if: github.ref == 'refs/heads/main' || (inputs.panel_only && github.ref == 'refs/heads/codex/admin-payment-switch-errors')
         run: |
           docker push ghcr.io/danysers/vamosalsantisimo-pablomartinez:${{ github.sha }}
-          docker push ghcr.io/danysers/vamosalsantisimo-pablomartinez:latest
+          if [ "${{ github.ref }}" = "refs/heads/main" ]; then
+            docker tag ghcr.io/danysers/vamosalsantisimo-pablomartinez:${{ github.sha }} ghcr.io/danysers/vamosalsantisimo-pablomartinez:latest
+            docker push ghcr.io/danysers/vamosalsantisimo-pablomartinez:latest
+          fi
       # Dokploy's private release watcher deploys a changed GHCR digest after
       # publication. GitHub runners do not need credentials for the control plane.

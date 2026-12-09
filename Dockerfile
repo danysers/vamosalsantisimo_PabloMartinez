@@ -2,7 +2,7 @@ ARG NODE_IMAGE=node:22.23.5-bookworm-slim@sha256:e9f565d32859f0cbfb52125eafe8be3
 FROM ${NODE_IMAGE} AS dependencies
 WORKDIR /app
 ENV NEXT_TELEMETRY_DISABLED=1
-RUN npm install -g pnpm@11.27.1
+RUN corepack enable && corepack install --global pnpm@11.27.1
 COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 COPY patches ./patches
 RUN --mount=type=cache,id=vas-pnpm-store,target=/pnpm/store \
@@ -12,7 +12,7 @@ FROM dependencies AS build
 COPY . .
 ENV NEXT_BUILD_CPUS=1 NODE_OPTIONS=--max-old-space-size=3072 RAYON_NUM_THREADS=1
 # Run the package script with the dependencies from the frozen install above.
-RUN npm run build
+RUN pnpm run build
 
 FROM dependencies AS production-dependencies
 RUN --mount=type=cache,id=vas-pnpm-store,target=/pnpm/store \
