@@ -30,7 +30,7 @@ test('registration detail and edits preserve financial history, enforce conflict
   async function start(surface, port) {
     const child = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-H', 'localhost', '-p', String(port)], {
       stdio: 'ignore', windowsHide: true, env: { ...process.env, APP_SURFACE: surface, BETTER_AUTH_URL: origin,
-        BETTER_AUTH_SECRET: randomBytes(48).toString('hex'), TRAFFIC_GUARD_ENABLED: '0', TRUST_REVERSE_PROXY: '1' },
+        CERTIFICATES_ENABLED: '1', BETTER_AUTH_SECRET: randomBytes(48).toString('hex'), TRAFFIC_GUARD_ENABLED: '0', TRUST_REVERSE_PROXY: '1' },
     })
     servers.push(child)
     for (let i = 0; i < 100; i++) {
@@ -130,6 +130,14 @@ test('registration detail and edits preserve financial history, enforce conflict
       assert.equal(login.status, 200)
       cookie = login.headers.getSetCookie().map(value => value.split(';')[0]).join('; ')
       const headers = { ...proxyHeaders, origin, cookie, 'content-type': 'application/json' }
+      const cert=(body,change={})=>fetch(origin+'/api/admin/certificados',{method:'POST',headers:{...headers,...change},body:JSON.stringify(body)})
+      assert.equal((await cert({action:'batch'},{origin:'https://evil.invalid'})).status,403)
+      assert.equal((await cert({action:'manual',id:randomUUID(),name:'Ana',forged:true})).status,400)
+      assert.equal((await cert({action:'manual',id:randomUUID(),name:'x'.repeat(5000)})).status,400)
+      assert.equal((await fetch(origin+'/api/admin/certificados/procesar',{method:'POST',headers:{'x-certificate-worker-token':'0'.repeat(64)}})).status,404)
+      assert.equal((await cert({action:'manual',id:randomUUID(),name:'María Núñez'})).status,202)
+      const certList=await fetch(origin+'/api/admin/certificados',{headers:{cookie}});assert.equal(certList.status,200);assert.match(certList.headers.get('cache-control'),/private.*no-store/)
+      assert.equal((await fetch(origin+'/admin/certificados',{headers:{cookie}})).status,200)
       const operations=(body,change={})=>fetch(origin+'/api/admin/inscripciones/operaciones',{method:'PATCH',headers:{...headers,...change},body:JSON.stringify(body)})
       const bounce=(body,change={})=>fetch(origin+'/api/admin/correos/actualizar',{method:'POST',headers:{...headers,...change},body:JSON.stringify(body)})
       assert.equal((await operations({}, {origin:'https://evil.invalid'})).status,403)
@@ -175,6 +183,8 @@ test('registration detail and edits preserve financial history, enforce conflict
       assert.equal((await read()).fields.nickname, 'Corrección desde el panel')
       assert.equal((await pool.query('SELECT count(*)::int AS n FROM email_outbox WHERE registration_id=$1', [registered.id])).rows[0].n, beforeCount)
       await pool.query("UPDATE admin_users SET role='admission_operator' WHERE id=$1", [operator.id])
+      assert.equal((await cert({action:'batch'})).status,403)
+      assert.equal((await fetch(origin+'/api/admin/certificados',{headers:{cookie}})).status,403)
       assert.equal((await operations({})).status,403)
       assert.equal((await bounce({})).status,403)
       assert.equal((await fetch(origin + '/api/admin/incidencias', { headers: { cookie } })).status, 403)
@@ -189,6 +199,8 @@ test('registration detail and edits preserve financial history, enforce conflict
       assert.equal(logout.status, 200); cookie = ''
       await start('public', 31752)
       const publicOrigin = 'http://localhost:31752'
+      assert.equal((await fetch(publicOrigin+'/api/admin/certificados')).status,404)
+      assert.equal((await fetch(publicOrigin+'/api/admin/certificados/procesar',{method:'POST'})).status,404)
       assert.equal((await fetch(publicOrigin + '/api/admin/incidencias')).status, 404)
       assert.equal((await fetch(publicOrigin + '/admin/incidencias')).status, 404)
       const passPage = await fetch(publicOrigin + '/formacion/acreditacion')

@@ -10,3 +10,6 @@ design
 *.log
 docs/flyers-taller-2026
 automation/flyers
+
+assets/certificates/approved.png
+tmp
