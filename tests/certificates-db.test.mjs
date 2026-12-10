@@ -9,7 +9,7 @@ test('certificates queue confirmed/manual independently of payments and survive 
 },async t=>{
  const [{getDb},{enrollWorkshop},{queueCertificates,processCertificate,certificateList,certificatePdf},{CertificateDriveError}]=await Promise.all([import('../lib/db.ts'),import('../lib/workshop-enrollment.ts'),import('../lib/certificates.ts'),import('../lib/certificate-drive.ts')])
  const db=getDb(),pool=new pg.Pool({connectionString:process.env.DATABASE_URL}),slug='certificates-'+randomUUID()
- Object.assign(process.env,{WORKSHOP_EVENT_SLUG:slug,REGISTRATION_EMAIL_READY:'1',WORKSHOP_CHECKOUT_TOKEN_KEY:randomBytes(48).toString('base64url')})
+ Object.assign(process.env,{WORKSHOP_EVENT_SLUG:slug,MP_ENVIRONMENT:'production',REGISTRATION_EMAIL_READY:'1',WORKSHOP_CHECKOUT_TOKEN_KEY:randomBytes(48).toString('base64url')})
  try {
   const event=(await pool.query("INSERT INTO events(slug,title,starts_at) VALUES($1,'Certificates test','2026-12-19T18:00:00Z') RETURNING id",[slug])).rows[0]
   const workshop=(await pool.query("INSERT INTO workshops(event_id,starts_at,registration_open,live_started_at) VALUES($1,'2026-12-19T18:00:00Z',true,now()-interval '1 day') RETURNING id",[event.id])).rows[0]
