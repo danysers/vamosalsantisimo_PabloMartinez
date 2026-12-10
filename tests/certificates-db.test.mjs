@@ -18,7 +18,7 @@ test('certificates queue confirmed/manual independently of payments and survive 
   const owner=(await pool.query("INSERT INTO admin_users(email,role) VALUES($1,'configuration') RETURNING id",['cert-owner-'+randomUUID()+'@example.invalid'])).rows[0]
   let n=0
   async function enroll(confirmed=false) {
-   n++;const result=await enrollWorkshop({firstName:'María'+n,lastName:'Núñez',documentNumber:String(88770000+n),email:`certificate${n}@example.invalid`,phone:'370488'+String(1000+n),birthDate:'1990-01-01',ecclesialState:'laico',paymentDifficulty:false,paymentMethod:'bank_transfer',creationKey:randomUUID()})
+   n++;const result=await enrollWorkshop({firstName:'María',lastName:'Núñez',documentNumber:String(88770000+n),email:`certificate${n}@example.invalid`,phone:'370488'+String(1000+n),birthDate:'1990-01-01',ecclesialState:'laico',paymentDifficulty:false,paymentMethod:'bank_transfer',creationKey:randomUUID()})
    assert.equal(result.code,201,JSON.stringify(result.body));const row=(await pool.query('SELECT id FROM registrations WHERE reference=$1',[result.body.reference])).rows[0]
    if(confirmed)await pool.query("UPDATE registrations SET status='confirmed' WHERE id=$1",[row.id])
    return {...row,reference:result.body.reference}
