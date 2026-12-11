@@ -1,11 +1,12 @@
 import {NextRequest} from 'next/server'
 import {authorizeOperator,privateReply} from '../../../../../lib/admin-api'
 import {renderCertificate,CertificateInputError} from '../../../../../lib/certificate-renderer'
+import {certificateRoles} from '../../../../../lib/certificates'
 import {readSmallJson} from '../../../../../lib/read-small-json'
 export const runtime='nodejs'
 export async function POST(request:NextRequest) {
  if(process.env.CERTIFICATES_ENABLED!=='1')return privateReply({error:'No disponible.'},404)
- const access=await authorizeOperator(request,['configuration','registration_operator']);if('response' in access)return access.response
+ const access=await authorizeOperator(request,[...certificateRoles]);if('response' in access)return access.response
  if(!request.headers.get('content-type')?.startsWith('application/json'))return privateReply({error:'Solicitud inválida.'},400)
  let body:{name?:unknown}
  try{body=await readSmallJson(request,2048) as {name?:unknown}}catch{return privateReply({error:'Solicitud inválida o demasiado grande.'},400)}

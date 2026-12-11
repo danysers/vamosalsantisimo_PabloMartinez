@@ -188,8 +188,15 @@ test('registration detail and edits preserve financial history, enforce conflict
         await pool.query('UPDATE admin_users SET sponsor_access=true WHERE id=$1',[operator.id])
         assert.equal((await fetch(origin+'/api/admin/certificados',{headers:{cookie}})).status,200)
         const sponsorPage=await fetch(origin+'/admin/certificados',{headers:{cookie}});assert.equal(sponsorPage.status,200);assert.match(await sponsorPage.text(),/Certificados/);assert.equal((await post(payload)).status,403)
+        assert.equal((await fetch(origin+'/api/admin/certificados/preview',{method:'POST',headers,body:JSON.stringify({name:'<invalid>'})})).status,400)
+        assert.equal((await fetch(origin+'/api/admin/certificados/'+randomUUID()+'/pdf',{headers})).status,404)
         await pool.query("UPDATE admin_users SET role='sponsor',sponsor_access=false WHERE id=$1",[operator.id])
         assert.equal((await cert({action:'manual',id:randomUUID(),name:'José Peña'})).status,202)
+        assert.equal((await fetch(origin+'/api/admin/certificados/preview',{method:'POST',headers,body:JSON.stringify({name:'<invalid>'})})).status,400)
+        const certificateId=randomUUID();assert.equal((await cert({action:'manual',id:certificateId,name:'María Núñez'})).status,202)
+        await pool.query("UPDATE workshop_certificates SET pdf_base64=$2 WHERE id=$1",[certificateId,Buffer.from('%PDF-1.7 fixture').toString('base64')])
+        const certificateDownload=await fetch(origin+'/api/admin/certificados/'+certificateId+'/pdf',{headers});assert.equal(certificateDownload.status,200);assert.match(certificateDownload.headers.get('cache-control'),/private.*no-store/)
+
         assert.equal((await fetch(origin+'/admin/certificados',{headers:{cookie}})).status,200);assert.equal((await post(payload)).status,403)
         await pool.query("UPDATE admin_users SET role='admission_operator' WHERE id=$1",[operator.id])
 
