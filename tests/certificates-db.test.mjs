@@ -4,10 +4,10 @@ import {randomUUID,randomBytes} from 'node:crypto'
 import {register} from 'node:module'
 import pg from 'pg'
 register('./ts-server-loader.mjs',import.meta.url)
-test('certificates queue confirmed/manual independently of payments and survive Drive failure, retries, regeneration and leases',{
+test('certificates queue confirmed/manual independently of payments and survive OneDrive failure, retries, regeneration and leases',{
  skip:!process.env.DATABASE_URL&&'Requires disposable migrated PostgreSQL',
 },async t=>{
- const [{getDb},{enrollWorkshop},{queueCertificates,processCertificate,certificateList,certificatePdf},{CertificateDriveError}]=await Promise.all([import('../lib/db.ts'),import('../lib/workshop-enrollment.ts'),import('../lib/certificates.ts'),import('../lib/certificate-drive.ts')])
+ const [{getDb},{enrollWorkshop},{queueCertificates,processCertificate,certificateList,certificatePdf},{CertificateStorageError}]=await Promise.all([import('../lib/db.ts'),import('../lib/workshop-enrollment.ts'),import('../lib/certificates.ts'),import('../lib/certificate-onedrive.ts')])
  const db=getDb(),pool=new pg.Pool({connectionString:process.env.DATABASE_URL}),slug='certificates-'+randomUUID()
  Object.assign(process.env,{WORKSHOP_EVENT_SLUG:slug,MP_ENVIRONMENT:'production',REGISTRATION_EMAIL_READY:'1',WORKSHOP_CHECKOUT_TOKEN_KEY:randomBytes(48).toString('base64url')})
  try {
@@ -29,9 +29,9 @@ test('certificates queue confirmed/manual independently of payments and survive 
    p:(await pool.query('SELECT p.* FROM payment_attempts p JOIN registrations r ON r.id=p.registration_id WHERE r.workshop_id=$1 ORDER BY p.id',[workshop.id])).rows,
    qr:(await pool.query('SELECT c.* FROM accreditation_credentials c JOIN registrations r ON r.id=c.registration_id WHERE r.workshop_id=$1 ORDER BY c.id',[workshop.id])).rows,
    mail:(await pool.query('SELECT m.* FROM email_outbox m JOIN registrations r ON r.id=m.registration_id WHERE r.workshop_id=$1 ORDER BY m.id',[workshop.id])).rows})
-  let baseline=await snapshot(),uploads=0,allocations=0,failUpload=false
+  let baseline=await snapshot(),uploads=0,creates=0,failUpload=false
   const files=new Map()
-  const deps={render:async name=>Buffer.from('%PDF-1.7 test '+name),drive:async()=>({folder:'cert-test-folder',allocateId:async()=>{allocations++;return 'certFile'+randomUUID().replaceAll('-','')},upload:async({id,bytes})=>{uploads++;files.set(id,bytes);if(failUpload)throw new CertificateDriveError('network');return {id,url:'https://drive.google.com/file/d/'+id+'/view'}}})}
+  const deps={render:async name=>Buffer.from('%PDF-1.7 test '+name),storage:async()=>({folder:'onedrive:test:folder',upload:async({id,certificateId,bytes})=>{uploads++;const remoteId=id||'certFile'+certificateId;if(!files.has(remoteId))creates++;files.set(remoteId,bytes);if(failUpload)throw new CertificateStorageError('network');return {id:remoteId,url:'https://onedrive.live.com/?id='+remoteId}}})}
   const queue=input=>queueCertificates(db,slug,owner.id,input)
   await t.test('only current confirmed records are selected; repeat individual and batch do not duplicate',async()=>{
    const list=await certificateList(db,slug);assert.deepEqual(list.confirmed.map(x=>x.reference),[yes.reference])
@@ -52,20 +52,20 @@ test('certificates queue confirmed/manual independently of payments and survive 
    await assert.rejects(queue({action:'manual',id:manualId,name:'Otra Persona'}),e=>e.code===409)
    assert.equal((await queue({action:'manual',id:randomUUID(),name:'José Peña Álvarez'})).queued,1)
    await Promise.all([processCertificate(db,slug,deps),processCertificate(db,slug,deps)])
-   assert.equal(files.size,3);assert.equal(allocations,3)
+   assert.equal(files.size,3);assert.equal(creates,3)
   })
-  await t.test('Drive failure keeps PDF and reserved file ID; retry and regenerate update same Drive file',async()=>{
+  await t.test('OneDrive failure keeps PDF and stable UUID path; retry and regenerate update same OneDrive file',async()=>{
    const id=randomUUID();await queue({action:'manual',id,name:'María de los Ángeles Fernández González de la Santísima Trinidad'})
    failUpload=true;await processCertificate(db,slug,deps)
-   let row=(await pool.query('SELECT * FROM workshop_certificates WHERE id=$1',[id])).rows[0];assert.equal(row.status,'failed');assert.ok(row.pdf_base64);assert.ok(row.drive_file_id)
-   const fileId=row.drive_file_id,beforeAllocations=allocations
+   let row=(await pool.query('SELECT * FROM workshop_certificates WHERE id=$1',[id])).rows[0];assert.equal(row.status,'failed');assert.ok(row.pdf_base64);assert.equal(row.storage_file_id,null);assert.equal(row.storage_folder_id,'onedrive:test:folder')
+   const fileId='certFile'+id,beforeCreates=creates
    failUpload=false;await queue({action:'retry',id});await processCertificate(db,slug,deps)
-   row=(await pool.query('SELECT * FROM workshop_certificates WHERE id=$1',[id])).rows[0];assert.equal(row.status,'ready');assert.equal(row.drive_file_id,fileId);assert.equal(allocations,beforeAllocations)
+   row=(await pool.query('SELECT * FROM workshop_certificates WHERE id=$1',[id])).rows[0];assert.equal(row.status,'ready');assert.equal(row.storage_file_id,fileId);assert.equal(creates,beforeCreates)
    await queue({action:'regenerate',id,name:'María de los Ángeles Núñez'});await processCertificate(db,slug,deps)
-   row=(await pool.query('SELECT * FROM workshop_certificates WHERE id=$1',[id])).rows[0];assert.equal(row.revision,2);assert.equal(row.drive_file_id,fileId);assert.equal(allocations,beforeAllocations)
+   row=(await pool.query('SELECT * FROM workshop_certificates WHERE id=$1',[id])).rows[0];assert.equal(row.revision,2);assert.equal(row.storage_file_id,fileId);assert.equal(creates,beforeCreates)
    assert.match((await certificatePdf(db,slug,id)).toString(),/Núñez/)
    await pool.query("UPDATE workshop_certificates SET status='working',lease_token=$2,lease_until=now()-interval '1 minute' WHERE id=$1",[id,randomUUID()])
-   await processCertificate(db,slug,deps);assert.equal(allocations,beforeAllocations)
+   await processCertificate(db,slug,deps);assert.equal(creates,beforeCreates)
   })
   await t.test('registration status is rechecked before processing; queue never creates payment, QR or email changes',async()=>{
    assert.deepEqual(await snapshot(),baseline)
@@ -74,6 +74,34 @@ test('certificates queue confirmed/manual independently of payments and survive 
    await processCertificate(db,slug,deps)
    const c=(await certificateList(db,slug)).certificates.find(c=>c.reference===yes.reference);assert.equal(c.status,'failed');assert.equal(c.error_code,'not_confirmed')
    assert.deepEqual(await snapshot(),baseline);assert.ok(uploads>=5)
+  })
+  await t.test('Microsoft refresh-token rotation is encrypted and committed; changed client credentials fail closed',async()=>{
+   const {oneDriveAccessToken,openOneDriveToken}=await import('../lib/certificate-onedrive-auth.ts')
+   const client=randomUUID();Object.assign(process.env,{CERTIFICATES_ONEDRIVE_CLIENT_ID:client,CERTIFICATES_ONEDRIVE_REFRESH_TOKEN:'initial-fixture-token',BETTER_AUTH_SECRET:randomBytes(48).toString('hex')})
+   let calls=0
+   const oauth=async(url,init)=>{calls++;assert.equal(url,'https://login.microsoftonline.com/consumers/oauth2/v2.0/token');assert.equal(init.body.get('refresh_token'),'initial-fixture-token');return new Response(JSON.stringify({access_token:'fixture-access',refresh_token:'rotated-fixture-refresh',expires_in:3600}),{headers:{'Content-Type':'application/json'}})}
+   assert.equal(await oneDriveAccessToken(db,oauth),'fixture-access');assert.equal(await oneDriveAccessToken(db,async()=>{throw Error('cache should be used')}),'fixture-access');assert.equal(calls,1)
+   const token=(await pool.query("SELECT client_id,refresh_ciphertext FROM certificate_storage_tokens WHERE provider='onedrive'")).rows[0];assert.equal(token.client_id,client);assert.ok(!token.refresh_ciphertext.includes('fixture'));assert.equal(openOneDriveToken(token.refresh_ciphertext,client),'rotated-fixture-refresh')
+   process.env.CERTIFICATES_ONEDRIVE_CLIENT_ID=randomUUID();await assert.rejects(oneDriveAccessToken(db,oauth),e=>e.stage==='credentials');assert.equal(calls,1)
+   delete process.env.CERTIFICATES_ONEDRIVE_CLIENT_ID;delete process.env.CERTIFICATES_ONEDRIVE_REFRESH_TOKEN
+   await pool.query("DELETE FROM certificate_storage_tokens WHERE provider='onedrive' AND client_id=$1",[client])
+  })
+  await t.test('template changes require explicit regeneration; reset hides history without deleting PDF or remote IDs',async()=>{
+   const id=randomUUID();await queue({action:'manual',id,name:'Ana Ruiz'})
+   await pool.query("UPDATE workshop_certificates SET template_version='old-design' WHERE id=$1",[id]);await processCertificate(db,slug,deps)
+   let c=(await certificateList(db,slug)).certificates.find(c=>c.id===id);assert.equal(c.error_code,'template_changed');assert.equal(c.downloadable,false)
+   await queue({action:'regenerate',id});await processCertificate(db,slug,deps)
+   const before=(await pool.query('SELECT pdf_base64,storage_file_id FROM workshop_certificates WHERE id=$1',[id])).rows[0],uploadsBefore=uploads,snapshotBefore=await snapshot()
+   await pool.query('UPDATE workshop_certificates SET archived_at=now(),lease_token=NULL,lease_until=NULL WHERE event_id=$1',[event.id])
+   assert.equal((await certificateList(db,slug)).certificates.length,0);assert.equal(await certificatePdf(db,slug,id),null)
+   await assert.rejects(queue({action:'retry',id}),e=>e.code===404);await assert.rejects(queue({action:'regenerate',id}),e=>e.code===404)
+   assert.equal(await processCertificate(db,slug,deps),false);assert.equal(uploads,uploadsBefore)
+   assert.deepEqual((await pool.query('SELECT pdf_base64,storage_file_id FROM workshop_certificates WHERE id=$1',[id])).rows[0],before);assert.deepEqual(await snapshot(),snapshotBefore)
+   const oldRegistered=(await pool.query('SELECT id FROM workshop_certificates WHERE registration_id=$1',[yes.id])).rows[0].id
+   await pool.query("UPDATE registrations SET status='confirmed' WHERE id=$1",[yes.id])
+   assert.equal((await queue({action:'confirmed',reference:yes.reference})).queued,1)
+   const fresh=(await certificateList(db,slug)).certificates[0];assert.notEqual(fresh.id,oldRegistered);assert.equal(fresh.status,'queued')
+   assert.equal((await pool.query('SELECT count(*)::int AS n FROM workshop_certificates WHERE registration_id=$1',[yes.id])).rows[0].n,2)
   })
  } finally {await pool.end();await db.$client.end()}
 })

@@ -4,7 +4,8 @@ import {createHash} from 'node:crypto'
 import {PDFDocument,rgb,type PDFFont} from 'pdf-lib'
 import fontkit from '@pdf-lib/fontkit'
 
-export const certificateTemplateVersion='taller-2026-v4-name-1'
+export const certificateTemplateVersion='taller-2026-v7-barca-pez-6-name-1'
+export const certificateTemplateSha256='e6c2887c9e1eafa90755518f80f0460336b47a475a2b3fcbe90e7a86000f611c'
 export class CertificateInputError extends Error {}
 export function certificateName(value:unknown) {
   if(typeof value!=='string' || value.length>240 || /[\p{Cc}\p{Cf}]/u.test(value)) throw new CertificateInputError('Revisá el nombre del certificado.')
@@ -18,7 +19,7 @@ let assets:Promise<{base:Uint8Array;font:Buffer}>|undefined
 async function loadAssets() {
   assets??=(async()=>{
     const [art,font]=await Promise.all([readFile(process.env.CERTIFICATES_TEMPLATE_PATH||join(process.cwd(),'assets/certificates/approved.png')),readFile(join(process.cwd(),'assets/certificates/LibreCaslonText-Regular.ttf'))])
-    if(createHash('sha256').update(art).digest('hex')!=='0ac718227bb9965bba575cd0787e841bbd5a6d0a624fc272ed494b8232528945') throw Error('Certificate template integrity failed')
+    if(createHash('sha256').update(art).digest('hex')!==certificateTemplateSha256) throw Error('Certificate template integrity failed')
     const doc=await PDFDocument.create(),page=doc.addPage([width,height]),image=await doc.embedPng(art)
     page.drawImage(image,{x:ox,y:oy,width:1491*scale,height:1055*scale})
     // Only the sample recipient ink is covered. Portrait, real signature,

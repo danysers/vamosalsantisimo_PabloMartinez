@@ -1,2 +1,2 @@
-export type CertificateRecord={id:string;kind:string;name:string;status:string;revision:number;drive_url:string|null;error_code:string|null;downloadable:boolean;reference:string|null}
-export type CertificatePanelData={confirmed:{reference:string;name:string;certificate_id:string|null;status:string|null}[];certificates:CertificateRecord[]}
+export type CertificateRecord={id:string;kind:string;name:string;status:string;revision:number;storage_url:string|null;error_code:string|null;downloadable:boolean;reference:string|null}
+export type CertificatePanelData={storage:{provider:'onedrive';configured:boolean;folder_url:string|null};confirmed:{reference:string;name:string;certificate_id:string|null;status:string|null}[];certificates:CertificateRecord[]}

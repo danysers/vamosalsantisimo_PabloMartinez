@@ -1,66 +1,93 @@
-# Certificados del taller
+# Certificados del taller — etapa OneDrive
 
-## Operación
+## Operación y permisos
 
-La sección `/admin/certificados` está disponible únicamente en el panel para
-los roles `configuration` y `registration_operator` si `CERTIFICATES_ENABLED=1`.
-Permite vista previa PDF sin persistencia, generación individual, lote de
-confirmados y carga manual. El criterio del listado es exactamente
-`registrations.status = 'confirmed' AND registration_is_current(id)`; no
-reinterpreta pagos ni modifica inscripciones. El worker vuelve a comprobarlo
-antes de generar. Los manuales no crean personas, pagos, correos ni QR.
+Sección `/admin/certificados` sólo en panel, con `CERTIFICATES_ENABLED=1`.
+Acceden configuración, inscripción/pagos y quienes pueden cargar sponsors
+(`role=sponsor` o `sponsor_access=true`). No reciben permisos adicionales de
+pagos, QR, correos ni otras secciones.
 
-El lote agrega los certificados faltantes. Una inscripción tiene como máximo
-un certificado por evento. Las cargas manuales se identifican por UUID de
-solicitud: dos personas con el mismo nombre no se fusionan. La regeneración
-actualiza el mismo registro y archivo de Drive. Los reintentos conservan el PDF
-local y el ID preasignado de Drive, incluso tras una respuesta de red incierta.
+Se conservan individual, lote de confirmados y manual. Confirmado significa
+`status='confirmed' AND registration_is_current(id)`; se comprueba de nuevo al
+procesar. Los manuales no crean inscripciones, pagos ni QR. Homónimos tienen
+UUID distintos. Repetir una solicitud no duplica el certificado.
 
-Cada certificado tiene estado `queued`, `working`, `ready` o `failed`. Los fallos
-no se reintentan indefinidamente: el operador usa «Reintentar subida» o corrige
-el nombre y regenera. El PDF local se puede descargar aunque Drive haya fallado.
-La versión de un certificado existente se conserva hasta regenerarlo.
+El usuario pidió empezar de cero el 11/12/2026. La migración0045 archiva sólo
+el historial anterior del evento `formacion-catolica-2026`, conserva PDFs e IDs
+remotos y libera la unicidad para la nueva etapa. No borra ni mueve archivos de
+Google Drive. Los archivados no se listan, procesan ni descargan desde el módulo
+actual. No es una reemisión masiva.
 
-## Configuración aislada del panel
+## OneDrive y autorización
 
-- `CERTIFICATES_ENABLED=1` habilita sección y worker dentro del **mismo** servicio.
-- `CERTIFICATES_DRIVE_FOLDER_ID` identifica exclusivamente la carpeta de
-  certificados. Nunca se reutiliza ni modifica `SPONSOR_DRIVE_FOLDER_ID`.
-- `CERTIFICATES_ALLOW_LINK_ACCESS=1` sólo se configura si el dueño autorizó
-  explícitamente conservar el acceso por enlace de la carpeta destino.
-  Por defecto se rechazan carpetas con permisos `anyone` o `domain`.
-- `CERTIFICATES_TEMPLATE_PATH` apunta a un archivo PNG privado montado de sólo
-  lectura en el panel. La plantilla con la firma **no** se incluye en Git ni en
-  la imagen pública. Su SHA256 aprobado se comprueba antes de renderizar.
-- Se reutilizan `DRIVE_OAUTH_CLIENT_ID`, `DRIVE_OAUTH_CLIENT_SECRET` y
-  `DRIVE_OAUTH_REFRESH_TOKEN` existentes, sin ampliar scopes ni crear permisos.
+**Los nuevos sólo usan OneDrive. No hay fallback a Google Drive.** No cambia la
+integración/carpeta de sponsors. No se crean permisos ni enlaces públicos.
 
-El worker invoca un endpoint local de propósito único. Su HMAC está ligado a
-`BETTER_AUTH_SECRET`; no admite nombres, IDs ni rutas por parámetros. Sólo puede
-procesar el siguiente trabajo del evento configurado. El endpoint no devuelve
-datos personales. Las operaciones de usuario requieren sesión, rol y Origin.
-La web pública oculta todas estas rutas mediante el aislamiento existente.
+Variables privadas exclusivas del panel:
 
-La migración `0044_workshop_certificates` es aditiva. Antes de desplegar:
-respaldar DB y configuración; comprobar plantilla/montaje; probar en PostgreSQL
-desechable y ejecutar smoke/escáner de la imagen ARM. Publicar sólo el tag SHA y
-fijar únicamente el servicio del panel al digest. No mover `latest` ni reiniciar
-el servicio público. Una actualización normal futura debe conservar el montaje
-privado y estas variables.
+- `CERTIFICATES_ONEDRIVE_SHARE_URL`: enlace HTTPS aprobado de `1drv.ms` o
+  `onedrive.live.com`. Graph resuelve y restringe operaciones a esa carpeta.
+- `CERTIFICATES_ONEDRIVE_CLIENT_ID`: aplicación Microsoft autorizada para la
+  cuenta. Debe admitir cuentas personales para este destino personal.
+- `CERTIFICATES_ONEDRIVE_TENANT`: por defecto `consumers`.
+- `CERTIFICATES_ONEDRIVE_REFRESH_TOKEN`: autorización inicial delegada OAuth
+  oficial, scopes `Files.ReadWrite` y `offline_access`.
+- `CERTIFICATES_ONEDRIVE_CLIENT_SECRET`: sólo para una aplicación confidencial.
 
-## Diseño y fuentes
+El enlace compartido no sustituye la autorización OAuth de la automatización.
+Una sesión de navegador o un plugin de ChatGPT tampoco autoriza al servidor.
+No pedir contraseñas, claves ni tokens por chat: usar consentimiento Microsoft
+y configuración privada del servidor. No reutilizar otra cuenta/app sin verificar.
 
-PDF A4 horizontal (297 × 210 mm), sin deformar el arte aprobado 1491 × 1055.
-La imagen conserva retrato, firma real, autoridades, símbolo y texto fijo.
-Una máscara vectorial cubre sólo la muestra del destinatario; el nombre nuevo
-se dibuja con fuente embebida. Se ajusta el tamaño y se usan hasta dos líneas,
-sin recortar. Si no cabe de forma legible se informa un error.
-La imagen original equivale a unos 127 ppp en A4: no son 300 ppp nativos.
+El refresh token rotado se conserva en `certificate_storage_tokens`, cifrado
+AES-256-GCM y ligado al client ID y BETTER_AUTH_SECRET. Un bloqueo transaccional
+serializa renovaciones; el access token sólo se cachea en memoria. Respaldar DB
+y secreto antes de rotarlos. Tras importar la autorización se puede quitar el
+refresh token inicial del entorno. Otro client ID requiere revincular.
 
-`assets/certificates/LibreCaslonText-Regular.ttf` es una instancia estática
-`wght=400` de Libre Caslon Text, distribuida con `OFL.txt`. Fuente original:
-https://github.com/google/fonts/tree/main/ofl/librecaslontext
+Si falta autorización, la UI lo informa; el PDF local se genera y se conserva
+el fallo `onedrive_config`. La descarga funciona; reintentar después de vincular.
+No declarar comprobada una subida real sin probar con la cuenta autorizada.
 
-Los tests de CI usan un fondo sintético sin firma para probar nombres y
-geometría. La plantilla real se valida y revisa visualmente en el entorno
-privado. No subir PDFs de prueba con nombres ficticios al Drive productivo.
+## Idempotencia y seguridad
+
+Ruta estable `Certificado-<UUID>.pdf`, conocida aunque se pierda la respuesta de
+OneDrive. El nombre personal está en el PDF y en el panel. La descripción del
+archivo identifica evento y UUID. Una sesión de subida usa conflictBehavior
+`fail`, nunca `rename`. El URL preautorizado recibe bytes sin bearer de Graph;
+no se almacena en logs. Este adaptador requiere OneDrive personal para conservar
+la descripción de propiedad.
+
+Readback verifica carpeta, nombre, descripción, ID, tamaño y hash SHA1 de
+OneDrive o bytes limitados si falta hash. Redirecciones de descarga sólo permiten
+HTTPS de hosts Microsoft admitidos y no reciben bearer. La regeneración explícita
+actualiza el mismo ID con If-Match/eTag. Archivos ajenos y cambios concurrentes
+fallan de forma cerrada. No se cambia sharing.
+
+## Diseño vigente y despliegue privado
+
+V7, opción6 «Barca, agua y pez», sin remo. SHA256:
+`e6c2887c9e1eafa90755518f80f0460336b47a475a2b3fcbe90e7a86000f611c`.
+Versión `taller-2026-v7-barca-pez-6-name-1`. Sólo se cambia destinatario; firma
+real y arte aprobado se conservan. PNG1491×1055 equivale a unos127ppp en A4,
+no300ppp nativos. PDF A4 horizontal sin deformación, Caslon Text/OFL embebida,
+tildes/ñ y hasta2líneas. Nombres que no caben se rechazan.
+
+`CERTIFICATES_TEMPLATE_PATH` apunta al montaje privado readonly. PNG firmado
+excluido de Git, contexto Docker y GHCR. Transferir a archivo v7 nuevo; no
+sobrescribir inode v4 montado. Respaldar plantilla/config anteriores, cambiar
+Source/env en Docker y Dokploy y reiniciar sólo panel para limpiar caché.
+Archivo0444, padre0700. Dokploy0.30.8 conserva Source/Target pero omite ReadOnly;
+mantener ReadOnly:true en Spec y modo0444 para no-root.
+
+No reemitir históricos. Un trabajo sin PDF de versión vieja requiere Regenerar
+explícitamente. Un PDF ya guardado no se sustituye por un retry.
+
+Antes de migrar, pausar worker anterior para evitar Google Drive. Respaldar DB y
+configuración; aplicar0045 con imagen verificada y cambiar sólo panel al digest
+inmutable. No publicar latest ni reiniciar web pública. Conservar
+WORKSHOP_RUN_MIGRATIONS=0 si se migra mediante contenedor efímero.
+
+Pruebas: mocks Graph/OAuth (incluyen timeout tras commit), PostgreSQL descartable
+para cola/reset/permisos, PDF sintético sin firma en CI y revisión visual privada
+v7 con nombre largo. No subir nombres ficticios al destino productivo. No emails.
