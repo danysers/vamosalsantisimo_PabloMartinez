@@ -3,7 +3,7 @@ import Link from 'next/link'
 import { BadgeCheck, ClipboardList, CreditCard, Handshake, LayoutDashboard, Settings2, UsersRound, TriangleAlert } from 'lucide-react'
 import { SignOut } from './login-form'
 
-export type AdminSection = 'overview' | 'registrations' | 'payments' | 'workshop' | 'incidents' | 'sponsors'
+export type AdminSection = 'overview' | 'registrations' | 'payments' | 'workshop' | 'incidents' | 'sponsors' | 'certificates'
 
 const roleLabels = {
   configuration: 'Configuración',
@@ -28,6 +28,7 @@ export default function AdminWorkspace({ children, title, description, section, 
       { href: '/admin/inscripciones', label: 'Inscripciones', icon: ClipboardList, key: 'registrations' },
       { href: '/admin/acreditacion', label: 'Pagos y acreditación', icon: CreditCard, key: 'payments' },
     ] : []),
+    ...(process.env.CERTIFICATES_ENABLED === '1' && (['configuration', 'registration_operator', 'sponsor'].includes(role) || canAccessSponsors) ? [{ href: '/admin/certificados', label: 'Certificados', icon: BadgeCheck, key: 'certificates' }] : []),
     ...(canManageWorkshop ? [{ href: '/admin/taller', label: 'Precios y grupos', icon: Settings2, key: 'workshop' }] : []),
     ...(role === 'sponsor' || canAccessSponsors ? [{ href: '/admin/sponsors', label: 'Sponsors', icon: Handshake, key: 'sponsors' }] : []),
     ...(['configuration', 'registration_operator'].includes(role) ? [{ href: '/admin/incidencias', label: 'Errores e incidencias', icon: TriangleAlert, key: 'incidents' }] : []),

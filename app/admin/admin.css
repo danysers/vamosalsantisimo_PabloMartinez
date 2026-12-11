@@ -196,3 +196,7 @@
 .admin-sponsor-records td::before{content:attr(data-label);display:block;font-size:11px;font-weight:700;color:#617086;margin-bottom:4px}
 .admin-sponsor-records .admin-table td small{max-width:none}
 }
+
+.certificate-panel{display:grid;gap:20px}.certificate-panel form{display:grid;gap:14px}.certificate-panel input{display:block;width:100%;max-width:700px;margin-top:8px;padding:12px;border:1px solid #ccd5e5;border-radius:7px}.certificate-table{overflow:auto;margin-top:18px}.certificate-table table{border-collapse:collapse;width:100%;min-width:650px}.certificate-table th,.certificate-table td{text-align:left;padding:12px;border-bottom:1px solid #e1e7f0;vertical-align:top}.certificate-table small{display:block;max-width:300px;margin-top:5px;color:#536177}.certificate-table a{display:block;margin-bottom:8px}.certificate-panel [role=alert]{color:#a31234}.certificate-panel [role=status]{color:#245b42}
+
+.certificate-preview-dialog{width:min(650px,calc(100vw - 36px));max-height:85vh;overflow:auto;border:1px solid #bccbe1;border-radius:14px;padding:24px;color:#102b51;background:#fff;box-shadow:0 20px 70px #13284d55}.certificate-preview-dialog::backdrop{background:#10233f99}.certificate-preview-dialog h2{margin-top:0}.certificate-preview-dialog>button{margin-top:20px}
