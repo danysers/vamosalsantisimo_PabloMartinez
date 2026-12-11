@@ -194,8 +194,9 @@ test('registration detail and edits preserve financial history, enforce conflict
         assert.equal((await cert({action:'manual',id:randomUUID(),name:'José Peña'})).status,202)
         assert.equal((await fetch(origin+'/api/admin/certificados/preview',{method:'POST',headers,body:JSON.stringify({name:'<invalid>'})})).status,400)
         const certificateId=randomUUID();assert.equal((await cert({action:'manual',id:certificateId,name:'María Núñez'})).status,202)
-        await pool.query("UPDATE workshop_certificates SET pdf_base64=$2 WHERE id=$1",[certificateId,Buffer.from('%PDF-1.7 fixture').toString('base64')])
+        await pool.query("UPDATE workshop_certificates SET pdf_base64=$2,status='failed',error_code='onedrive_config' WHERE id=$1",[certificateId,Buffer.from('%PDF-1.7 fixture').toString('base64')])
         const certificateDownload=await fetch(origin+'/api/admin/certificados/'+certificateId+'/pdf',{headers});assert.equal(certificateDownload.status,200);assert.match(certificateDownload.headers.get('cache-control'),/private.*no-store/)
+        const pdfReadyPage=await (await fetch(origin+'/admin/certificados',{headers:{cookie}})).text();assert.match(pdfReadyPage,/PDF listo/);assert.match(pdfReadyPage,/certificate-preview-title/);assert.match(pdfReadyPage,/Descargar PDF/)
 
         assert.equal((await fetch(origin+'/admin/certificados',{headers:{cookie}})).status,200);assert.equal((await post(payload)).status,403)
         await pool.query("UPDATE admin_users SET role='admission_operator' WHERE id=$1",[operator.id])

@@ -91,3 +91,17 @@ WORKSHOP_RUN_MIGRATIONS=0 si se migra mediante contenedor efímero.
 Pruebas: mocks Graph/OAuth (incluyen timeout tras commit), PostgreSQL descartable
 para cola/reset/permisos, PDF sintético sin firma en CI y revisión visual privada
 v7 con nombre largo. No subir nombres ficticios al destino productivo. No emails.
+
+## Vista previa y estado del PDF
+
+Previsualizar abre una pestaña de preparación durante el clic, antes de la
+petición async, y luego navega al PDF local. No necesita OneDrive. Si el
+navegador bloquea/cierra la pestaña, aparece un diálogo visible con Abrir PDF,
+Descargar vista previa y errores. No se agregan enlaces ocultos arriba ni se
+relaja object-src/frame-src/CSP. El opener se elimina inmediatamente.
+
+PDF generado y subida cloud son estados diferentes: un fallo OneDrive con PDF
+persistido se muestra «PDF listo · OneDrive pendiente», con descarga también en
+la fila de la persona confirmada. Si OneDrive no está vinculado, los botones
+dicen Generar PDF y la subida no se ofrece como terminada. Reintentar subida
+queda deshabilitado mientras falta conexión, sin impedir previsualizar/descargar.

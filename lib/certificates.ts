@@ -12,11 +12,11 @@ export class CertificateOperationError extends Error {code:number;constructor(co
 const fail=(code:number,message:string):never=>{throw new CertificateOperationError(code,message)}
 export const certificateRoles=['configuration','registration_operator','sponsor'] as const
 export async function certificateList(db:Db,slug:string):Promise<CertificatePanelData> {
-  const confirmed=await db.execute(sql`SELECT r.reference,r.name,c.id AS certificate_id,c.status FROM registrations r JOIN workshops w ON w.id=r.workshop_id JOIN events e ON e.id=w.event_id
+  const confirmed=await db.execute(sql`SELECT r.reference,r.name,c.id AS certificate_id,c.status,c.error_code,c.pdf_base64 IS NOT NULL AS downloadable FROM registrations r JOIN workshops w ON w.id=r.workshop_id JOIN events e ON e.id=w.event_id
     LEFT JOIN workshop_certificates c ON c.registration_id=r.id AND c.event_id=e.id AND c.archived_at IS NULL WHERE e.slug=${slug} AND r.status='confirmed' AND registration_is_current(r.id) ORDER BY r.name,r.id LIMIT 1000`)
   const certificates=await db.execute(sql`SELECT c.id,c.kind,c.recipient_name AS name,c.status,c.revision,c.storage_url,c.error_code,c.pdf_base64 IS NOT NULL AS downloadable,c.updated_at,r.reference FROM workshop_certificates c JOIN events e ON e.id=c.event_id LEFT JOIN registrations r ON r.id=c.registration_id WHERE e.slug=${slug} AND c.archived_at IS NULL ORDER BY c.created_at DESC,c.id LIMIT 1000`)
   let folderUrl:string|null=null;try{folderUrl=oneDriveShareUrl()}catch{}
-  return {storage:{provider:'onedrive',configured:await oneDriveConfigured(db),folder_url:folderUrl},confirmed:confirmed.rows.map(r=>({reference:String(r.reference),name:String(r.name),certificate_id:r.certificate_id?String(r.certificate_id):null,status:r.status?String(r.status):null})),
+  return {storage:{provider:'onedrive',configured:await oneDriveConfigured(db),folder_url:folderUrl},confirmed:confirmed.rows.map(r=>({reference:String(r.reference),name:String(r.name),certificate_id:r.certificate_id?String(r.certificate_id):null,status:r.status?String(r.status):null,downloadable:r.downloadable===true,error_code:r.error_code?String(r.error_code):null})),
     certificates:certificates.rows.map(c=>({id:String(c.id),kind:String(c.kind),name:String(c.name),status:String(c.status),revision:Number(c.revision),storage_url:c.storage_url?String(c.storage_url):null,error_code:c.error_code?String(c.error_code):null,downloadable:c.downloadable===true,reference:c.reference?String(c.reference):null}))}
 }
 export async function queueCertificates(db:Db,slug:string,operatorId:string,input:{action:string;id?:string;name?:string;reference?:string}) {

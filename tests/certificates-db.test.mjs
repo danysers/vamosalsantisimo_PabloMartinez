@@ -41,7 +41,7 @@ test('certificates queue confirmed/manual independently of payments and survive 
    assert.equal((await queue({action:'batch'})).queued,0)
    assert.equal((await queue({action:'confirmed',reference:yes.reference})).queued,0)
    assert.equal(await processCertificate(db,slug,deps),true);assert.equal(await processCertificate(db,slug,deps),false)
-   const c=(await certificateList(db,slug)).certificates[0];assert.equal(c.status,'ready');assert.equal(c.downloadable,true)
+   const available=await certificateList(db,slug),c=available.certificates[0];assert.equal(c.status,'ready');assert.equal(c.downloadable,true);assert.equal(available.confirmed[0].downloadable,true);assert.equal(available.confirmed[0].error_code,null)
    assert.ok((await certificatePdf(db,slug,c.id)).subarray(0,5).equals(Buffer.from('%PDF-')))
    assert.equal(await certificatePdf(db,'other-event',c.id),null)
   })
