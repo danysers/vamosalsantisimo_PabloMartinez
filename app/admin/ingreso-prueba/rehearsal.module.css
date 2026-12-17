@@ -1,3 +1,5 @@
+.surface { background: #f4f7fb; font-family: system-ui, sans-serif; }
+
 .page {
   margin-inline: auto;
   max-inline-size: 34rem;

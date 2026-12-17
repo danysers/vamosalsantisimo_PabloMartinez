@@ -17,7 +17,7 @@ export default async function RehearsalPage() {
     if (access.response.status === 401) redirect('/admin')
     notFound()
   }
-  return <main className={styles.page}>
+  return <div className={styles.surface}><main className={styles.page}>
     <header className={styles.header}>
       <Link href={access.role === 'sponsor' ? '/admin/sponsors' : '/admin'}>← Panel del taller</Link>
       <p>Modo de prueba</p>
@@ -25,5 +25,5 @@ export default async function RehearsalPage() {
       <span>Taller de Pablo Martínez · Las marcas se guardan en la copia de ensayo.</span>
     </header>
     <AdmissionRehearsal />
-  </main>
+  </main></div>
 }
