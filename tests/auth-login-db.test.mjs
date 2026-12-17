@@ -1,7 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
-import { createHash, randomBytes, randomUUID } from 'node:crypto'
+import { createHash, createHmac, randomBytes, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { hashPassword } from 'better-auth/crypto'
 import pg from 'pg'
@@ -91,15 +91,18 @@ test('bounded auth requests preserve login, origin checks and session revocation
     const reference = 'TEST' + randomBytes(8).toString('hex')
     const creationKey = randomUUID()
     const { rows: [registration] } = await pool.query(`INSERT INTO registrations
-      (workshop_id,reference,access_token_hash,creation_key,name,normalized_name,email,normalized_email,phone,normalized_phone,is_test)
-      VALUES ($1,$2,$3,$4,'María Pérez','maria perez',$5,$5,'3700000000','3700000000',false) RETURNING id,status,updated_at`,
+      (workshop_id,reference,access_token_hash,creation_key,name,normalized_name,email,normalized_email,phone,normalized_phone,is_test,status)
+      VALUES ($1,$2,$3,$4,'María Pérez','maria perez',$5,$5,'3700000000','3700000000',false,'confirmed') RETURNING id,status,updated_at`,
     [workshop.id, reference, randomBytes(32).toString('hex'), creationKey, `${username}@example.invalid`])
     await pool.query(`INSERT INTO registration_intakes (registration_id,first_name,last_name,document_number,birth_date,ecclesial_state,payment_difficulty)
       VALUES ($1,'María','Pérez','28123456','1990-01-01','laico',false)`, [registration.id])
+    await pool.query("INSERT INTO fee_waivers (registration_id,reason,approved_by) VALUES ($1,'Prueba de acreditación',$2)", [registration.id, operator.id])
     const qr = 'VAS1.' + randomBytes(32).toString('base64url')
     const qrHash = createHash('sha256').update(qr).digest('hex')
+    const printedQr = `VASR1.${reference}.` + createHmac('sha256', checkoutKey)
+      .update(`workshop-registration-qr:v1:${registration.id}:${reference}:${creationKey}`).digest('base64url')
     await pool.query(`INSERT INTO accreditation_credentials (registration_id,version,token_hash,token_ciphertext,token_iv,token_auth_tag,encryption_key_id,reason,expires_at)
-      VALUES ($1,1,$2,'test','test','test','test','paid',now() + interval '1 day')`, [registration.id, qrHash])
+      VALUES ($1,1,$2,'test','test','test','test','waived',now() + interval '1 day')`, [registration.id, qrHash])
     const seed = () => spawnSync(process.execPath, ['--experimental-strip-types', 'scripts/seed-admission-rehearsal.mjs'], {
       env: { ...process.env, APP_SURFACE: 'panel', WORKSHOP_EVENT_SLUG: eventSlug, WORKSHOP_CHECKOUT_TOKEN_KEY: checkoutKey }, encoding: 'utf8',
     })
@@ -110,7 +113,7 @@ test('bounded auth requests preserve login, origin checks and session revocation
     assert.equal(practicePage.status, 200)
     assert.ok((await practicePage.text()).includes('Escanear QR'))
     assert.equal((await rehearsal({ action: 'present', id: registration.id }, 'https://other.example')).status, 403)
-    for (const find of [{ action: 'scan', qr }, { action: 'search', query: 'Perez Maria' },
+    for (const find of [{ action: 'scan', qr }, { action: 'scan', qr: printedQr }, { action: 'search', query: 'Perez Maria' },
       { action: 'search', query: 'María' }, { action: 'search', query: '28.123.456' }]) {
       const lookup = await rehearsal(find)
       assert.equal(lookup.status, 200)
