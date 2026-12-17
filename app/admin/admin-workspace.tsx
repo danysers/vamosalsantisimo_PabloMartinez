@@ -13,7 +13,7 @@ const roleLabels = {
   unlinked: 'Sin rol operativo',
 } as const
 
-export default function AdminWorkspace({ children, title, description, section, role, canManageWorkshop, canAccessSponsors = false }: {
+export default function AdminWorkspace({ children, title, description, section, role, canManageWorkshop, canAccessSponsors = false, canRehearse = false }: {
   children: ReactNode
   title: string
   description: string
@@ -21,6 +21,7 @@ export default function AdminWorkspace({ children, title, description, section, 
   role: keyof typeof roleLabels
   canManageWorkshop: boolean
   canAccessSponsors?: boolean
+  canRehearse?: boolean
 }) {
   const items = [
     ...(role !== 'sponsor' ? [{ href: '/admin', label: 'Resumen', icon: LayoutDashboard, key: 'overview' }] : []),
@@ -31,6 +32,7 @@ export default function AdminWorkspace({ children, title, description, section, 
     ...(process.env.CERTIFICATES_ENABLED === '1' && (['configuration', 'registration_operator', 'sponsor'].includes(role) || canAccessSponsors) ? [{ href: '/admin/certificados', label: 'Certificados', icon: BadgeCheck, key: 'certificates' }] : []),
     ...(canManageWorkshop ? [{ href: '/admin/taller', label: 'Precios y grupos', icon: Settings2, key: 'workshop' }] : []),
     ...(role === 'sponsor' || canAccessSponsors ? [{ href: '/admin/sponsors', label: 'Sponsors', icon: Handshake, key: 'sponsors' }] : []),
+    ...(role === 'configuration' || canRehearse ? [{ href: '/admin/ingreso-prueba', label: 'Prueba de ingreso', icon: BadgeCheck, key: 'rehearsal' }] : []),
     ...(['configuration', 'registration_operator'].includes(role) ? [{ href: '/admin/incidencias', label: 'Errores e incidencias', icon: TriangleAlert, key: 'incidents' }] : []),
   ] as const
 

@@ -30,6 +30,7 @@ COPY --from=build /app/lib/accreditation-token.ts /app/lib/email-templates.ts /a
 COPY --from=build /app/lib/flyer-media.mjs ./lib/
 COPY --from=build /app/lib/sponsor-links.mjs ./lib/
 COPY --from=build /app/lib/certificate-worker-auth.mjs ./lib/
+COPY --from=build /app/lib/admission-rehearsal-keys.mjs /app/lib/registration-qr.ts ./lib/
 COPY --from=production-dependencies /app/node_modules ./node_modules
 RUN node scripts/strip-runtime-tools.mjs && mkdir -p .next/cache/traffic-guard && chown -R 65532:65532 .next/cache
 
