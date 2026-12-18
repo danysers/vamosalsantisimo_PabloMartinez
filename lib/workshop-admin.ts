@@ -4,7 +4,10 @@ import { and, eq, sql } from 'drizzle-orm'
 import type { getDb } from './db'
 import { normalizeIdentity } from './registration-policy'
 import { quoteWorkshopPayment, type PricedMember, type Promotion } from './workshop-pricing'
-import type { WorkshopPerson } from './workshop-input'
+import { checkoutAccessToken, localWorkshopTestMode } from './checkout-access'
+import { checkoutConfigured } from './mercado-pago-client'
+import { proofWhatsappUrl } from './email-templates'
+import type { PublicWorkshopPerson, WorkshopPerson } from './workshop-input'
 import {
   auditLog, emailOutbox, paymentAllocations, paymentAttempts, registrationIntakes,
   registrations, reservations, workshopLots, workshopPromotions, workshops,
@@ -13,11 +16,12 @@ import {
 type Db = ReturnType<typeof getDb>
 type Tx = Parameters<Parameters<Db['transaction']>[0]>[0]
 type Result = { code: number; body: Record<string, unknown> }
-type PaymentMethod = 'bank_transfer' | 'on_site'
+type PaymentMethod = 'bank_transfer' | 'on_site' | 'mercado_pago'
 export type GroupDraft = {
   mode: 'existing' | 'new'
   references?: string[]
-  people?: WorkshopPerson[]
+  people?: (WorkshopPerson & Partial<PublicWorkshopPerson>)[]
+  publicPromotion?: true
   payerReference?: string
   payerIndex?: number
   paymentMethod: PaymentMethod
@@ -232,7 +236,7 @@ function requestHash(draft: GroupDraft) {
     ? { mode: draft.mode, references: [...(draft.references ?? [])].sort(), payer: draft.payerReference,
       paymentMethod: draft.paymentMethod, promotionId: draft.promotionId ?? null }
     : { mode: draft.mode, people: draft.people, payerIndex: draft.payerIndex,
-      paymentMethod: draft.paymentMethod, promotionId: draft.promotionId ?? null }
+      paymentMethod: draft.paymentMethod, promotionId: draft.promotionId ?? null, ...(draft.publicPromotion ? { publicPromotion: true } : {}) }
   return createHash('sha256').update(JSON.stringify(canonical)).digest('hex')
 }
 
@@ -244,31 +248,54 @@ export async function quoteOrCreateGroup(db: Db, input: GroupDraft & { eventSlug
     if (create && (!workshop.registration_open || process.env.REGISTRATION_EMAIL_READY !== '1')) {
       return invalid('Las inscripciones aún están cerradas.', 503)
     }
-    const settings = await tx.execute(sql`SELECT transfer_enabled,on_site_enabled,on_site_price_minor,transfer_alias,transfer_provider,proof_whatsapp_e164
+    if (input.publicPromotion && (input.mode !== 'new' || input.people?.length !== 2 || input.payerIndex !== 0 || input.paymentMethod === 'on_site' ||
+      (process.env.MP_ENVIRONMENT === 'production') !== !!workshop.live_started_at)) return invalid('La promoción no está disponible.', 409)
+    if (!input.publicPromotion && input.paymentMethod === 'mercado_pago') return invalid('La forma de pago no está habilitada.')
+    const settings = await tx.execute(sql`SELECT transfer_enabled,on_site_enabled,on_site_price_minor,transfer_alias,transfer_provider,proof_whatsapp_e164,
+      mercado_pago_enabled,online_service_fee_minor,transfer_holder,transfer_document
       FROM workshop_payment_settings WHERE workshop_id=${workshop.id}`)
     const method = settings.rows[0] as { transfer_enabled: boolean; on_site_enabled: boolean; on_site_price_minor: number | null; transfer_alias: string | null;
-      transfer_provider: string | null; proof_whatsapp_e164: string | null } | undefined
+      transfer_provider: string | null; proof_whatsapp_e164: string | null; mercado_pago_enabled: boolean; online_service_fee_minor: number;
+      transfer_holder: string | null; transfer_document: string | null } | undefined
+    const onlineCheckoutReady = !!method?.mercado_pago_enabled && input.publicPromotion === true && checkoutConfigured()
+    if (input.paymentMethod === 'mercado_pago' && !onlineCheckoutReady && !localWorkshopTestMode(process.env.SITE_ORIGIN ?? '')) return invalid('Mercado Pago no está disponible.')
     if (!method || (input.paymentMethod === 'bank_transfer' && (!method.transfer_enabled || !method.transfer_alias || !method.transfer_provider || !method.proof_whatsapp_e164)) ||
       (input.paymentMethod === 'on_site' && !method.on_site_enabled)) return invalid('La forma de pago no está habilitada.', 409)
     if (input.paymentMethod === 'on_site' && method.on_site_price_minor == null) return invalid('El precio de ventanilla aún no está definido. Las inscripciones individuales pueden quedar pendientes; los grupos requieren un importe antes de cotizar.', 409)
     if (input.paymentMethod === 'on_site' && input.promotionId) return invalid('El pago en efectivo en el taller no admite promociones.', 409)
-    if (create && (!input.operatorId || !input.idempotencyKey)) return invalid('Falta identificar la operación.', 400)
+    if (create && ((!input.operatorId && !input.publicPromotion) || !input.idempotencyKey)) return invalid('Falta identificar la operación.', 400)
     const hash = requestHash(input)
+    const publicReceipt = (payer: { id: string; reference: string; creationKey: string; status: string },
+      amountMinor: number, feeMinor: number, paymentStatus: string, members: { name: string; reference: string | null }[]) => ({
+      reference: payer.reference, status: payer.status, payment: input.paymentMethod, paymentStatus,
+      amountMinor, baseAmountMinor: amountMinor - feeMinor, feeMinor, onlineCheckoutReady,
+      paymentAccessToken: checkoutAccessToken(payer.id, payer.creationKey), emailQueued: true, members,
+      ...(input.paymentMethod === 'bank_transfer' ? { transfer: {
+        alias: method.transfer_alias, provider: method.transfer_provider, holder: method.transfer_holder,
+        document: method.transfer_document, whatsappUrl: proofWhatsappUrl(method.proof_whatsapp_e164!, payer.reference),
+      } } : {}),
+    })
     if (create) {
       const [replay] = await tx.select({ id: paymentAttempts.id, groupRequestHash: paymentAttempts.groupRequestHash,
-        amountMinor: paymentAttempts.amountMinor, status: paymentAttempts.status }).from(paymentAttempts)
+        amountMinor: paymentAttempts.amountMinor, feeMinor: paymentAttempts.providerFeeMinor, status: paymentAttempts.status }).from(paymentAttempts)
         .where(eq(paymentAttempts.idempotencyKey, input.idempotencyKey!)).limit(1)
       if (replay) {
         if (replay.groupRequestHash !== hash) return invalid('Esa operación ya fue usada con otros datos.')
         const saved = await tx.execute(sql`
           SELECT a.registration_id,r.reference,r.name,a.lot_number,a.base_amount_minor,a.discount_minor,a.due_amount_minor,
-            payer.reference AS payer_reference
+            payer.reference AS payer_reference,payer.id AS payer_id,payer.creation_key AS payer_key,payer.status AS payer_status,registration_is_current(payer.id) AS payer_current
           FROM payment_allocations a JOIN registrations r ON r.id=a.registration_id
           JOIN payment_attempts p ON p.id=a.attempt_id JOIN registrations payer ON payer.id=p.registration_id
           WHERE a.attempt_id=${replay.id} ORDER BY a.created_at,a.id
         `)
         const savedMembers = saved.rows as Array<{ reference: string; name: string; lot_number: number;
-          base_amount_minor: number; discount_minor: number; due_amount_minor: number; payer_reference: string }>
+          base_amount_minor: number; discount_minor: number; due_amount_minor: number; payer_reference: string; payer_id: string; payer_key: string; payer_status: string; payer_current: boolean }>
+        if (input.publicPromotion) {
+          const payer = savedMembers[0]
+          if (!payer?.payer_current || replay.amountMinor == null) return invalid('La inscripción requiere revisión de la organización.')
+          return { code: 200, body: publicReceipt({ id: payer.payer_id, reference: payer.payer_reference, creationKey: payer.payer_key, status: payer.payer_status },
+            replay.amountMinor, replay.feeMinor, replay.status, savedMembers.map(({ name, reference }) => ({ name, reference }))) }
+        }
         return { code: 200, body: { attemptId: replay.id, status: replay.status, replayed: true,
           amountMinor: replay.amountMinor, subtotalMinor: savedMembers.reduce((sum, row) => sum + row.base_amount_minor, 0),
           discountMinor: savedMembers.reduce((sum, row) => sum + row.discount_minor, 0),
@@ -336,7 +363,13 @@ export async function quoteOrCreateGroup(db: Db, input: GroupDraft & { eventSlug
         if (Number(occupied.rows[0]?.total) + count > workshop.capacity) return invalid('No quedan lugares suficientes para el grupo.')
       }
       const identities = people.map(person => normalizeIdentity({ name: `${person.firstName} ${person.lastName}`, email: person.email, phone: person.phone }))
+      if (input.publicPromotion && people[0].documentNumber === people[1].documentNumber) return invalid('Ingresá el documento de dos personas distintas.')
       for (let i = 0; i < count; i++) {
+        if (input.publicPromotion) {
+          const duplicate = await tx.execute(sql`SELECT 1 FROM registration_intakes i JOIN registrations r ON r.id=i.registration_id
+            WHERE r.workshop_id=${workshop.id} AND registration_is_current(r.id) AND r.status<>'cancelled' AND i.document_number=${people[i].documentNumber} LIMIT 1`)
+          if (duplicate.rows.length) return invalid('Una de las personas ya tiene una inscripción. Consultá a la organización.')
+        }
         if (identities.some((other, j) => j < i && other.name === identities[i].name &&
           (other.email === identities[i].email || other.phone === identities[i].phone))) return invalid('Hay una persona repetida dentro del grupo.')
         const conflict = await tx.execute(sql`SELECT id FROM registrations WHERE workshop_id=${workshop.id} AND registration_is_current(id) AND status<>'cancelled'
@@ -348,12 +381,13 @@ export async function quoteOrCreateGroup(db: Db, input: GroupDraft & { eventSlug
       }
     }
     let promotion: Promotion | undefined
-    if (input.promotionId) {
+    if (input.promotionId || input.publicPromotion) {
       const [row] = await tx.select().from(workshopPromotions)
-        .where(and(eq(workshopPromotions.id, input.promotionId), eq(workshopPromotions.workshopId, workshop.id))).limit(1)
+        .where(and(input.publicPromotion ? eq(workshopPromotions.code, '2X1') : eq(workshopPromotions.id, input.promotionId!), eq(workshopPromotions.workshopId, workshop.id))).limit(1)
       if (!row || !row.active || (row.startsAt && row.startsAt > new Date()) || (row.endsAt && row.endsAt <= new Date())) {
         return invalid('La promoción no está vigente.')
       }
+      if (input.publicPromotion && (row.kind !== 'bundle' || row.bundleSize !== 2 || row.payablePeople !== 1)) return invalid('La promoción 2×1 no está disponible.')
       promotion = row.kind === 'bundle'
         ? { id: row.id, code: row.code, kind: 'bundle', bundleSize: row.bundleSize!, payablePeople: row.payablePeople! }
         : { id: row.id, code: row.code, kind: 'group_fixed', minPeople: row.minPeople!, maxPeople: row.maxPeople!, groupTotalMinor: row.groupTotalMinor! }
@@ -369,7 +403,7 @@ export async function quoteOrCreateGroup(db: Db, input: GroupDraft & { eventSlug
       amountMinor: quote.amountMinor, promotionId: promotion?.id ?? null, payer: input.mode === 'existing' ? input.payerReference : input.payerIndex,
       source: input.paymentMethod,
     })).digest('hex')
-    if (create && input.expectedQuoteHash !== quoteHash) return invalid('La cotización cambió. Volvé a calcular antes de registrar el grupo.')
+    if (create && !input.publicPromotion && input.expectedQuoteHash !== quoteHash) return invalid('La cotización cambió. Volvé a calcular antes de registrar el grupo.')
     const preview = { amountMinor: quote.amountMinor, subtotalMinor: quote.subtotalMinor, discountMinor: quote.discountMinor,
       paymentMethod: input.paymentMethod, promotionCode: promotion?.code ?? null, quoteHash,
       members: members.map((member, i) => ({ reference: member.reference, name: member.name,
@@ -377,12 +411,14 @@ export async function quoteOrCreateGroup(db: Db, input: GroupDraft & { eventSlug
         discountMinor: quote.allocations[i].discountMinor, dueAmountMinor: quote.allocations[i].dueAmountMinor })) }
     if (!create) return { code: 200, body: preview }
     const now = new Date()
+    const feeMinor = input.paymentMethod === 'mercado_pago' ? method.online_service_fee_minor : 0
+    const payerCreationKey = randomUUID()
     if (!existing) {
       for (let i = 0; i < count; i++) {
         const person = input.people![i]
         const identity = normalizeIdentity({ name: members[i].name, email: person.email, phone: person.phone })
         const [created] = await tx.insert(registrations).values({ workshopId: workshop.id,isTest:!workshop.live_started_at,
-          reference: randomBytes(12).toString('base64url'), creationKey: randomUUID(),
+          reference: randomBytes(12).toString('base64url'), creationKey: input.publicPromotion && i === input.payerIndex ? payerCreationKey : randomUUID(),
           accessTokenHash: createHash('sha256').update(randomBytes(32)).digest('hex'),
           name: members[i].name, normalizedName: identity.name, email: person.email.trim(),
           normalizedEmail: identity.email, phone: person.phone.trim(), normalizedPhone: identity.phone,
@@ -391,8 +427,9 @@ export async function quoteOrCreateGroup(db: Db, input: GroupDraft & { eventSlug
         await tx.insert(registrationIntakes).values({ registrationId: created.id,
           firstName: person.firstName.trim(), lastName: person.lastName.trim(), documentNumber: person.documentNumber, birthDate: person.birthDate,
           prayerGroup: person.prayerGroup?.trim() || null, movement: person.movement?.trim() || null,
+          country: person.country || null, province: person.province || null, locality: person.locality || null, nickname: person.nickname || null,
           ecclesialState: person.ecclesialState, occupation: person.occupation?.trim() || null, paymentDifficulty: false })
-        await tx.insert(reservations).values({ registrationId: created.id, expiresAt: new Date(workshop.starts_at) })
+        await tx.insert(reservations).values({ registrationId: created.id, expiresAt: input.paymentMethod === 'mercado_pago' ? new Date(Math.min(now.getTime() + 30 * 60_000, new Date(workshop.starts_at).getTime())) : new Date(workshop.starts_at) })
       }
     } else {
       for (const member of members) {
@@ -406,7 +443,8 @@ export async function quoteOrCreateGroup(db: Db, input: GroupDraft & { eventSlug
     const payer = members[existing ? members.findIndex(member => member.reference === input.payerReference) : input.payerIndex!]
     const [attempt] = await tx.insert(paymentAttempts).values({ registrationId: payer.registrationId,
       idempotencyKey: input.idempotencyKey!, groupRequestHash: hash, source: input.paymentMethod,
-      status: 'created', amountMinor: quote.amountMinor, payerName: payer.name, payerEmail: payer.email,
+      status: 'created', amountMinor: quote.amountMinor + feeMinor, providerFeeMinor: feeMinor,
+      externalReference: input.paymentMethod === 'mercado_pago' ? randomUUID() : null, payerName: payer.name, payerEmail: payer.email,
     }).returning({ id: paymentAttempts.id })
     for (let i = 0; i < count; i++) {
       const allocation = quote.allocations[i]
@@ -423,6 +461,9 @@ export async function quoteOrCreateGroup(db: Db, input: GroupDraft & { eventSlug
     await tx.insert(auditLog).values({ actorId: input.operatorId!, action: 'payment.group_created', subjectId: attempt.id,
       changes: { mode: input.mode, memberCount: count, amountMinor: quote.amountMinor,
         promotionCode: promotion?.code ?? null, source: input.paymentMethod } })
+    if (input.publicPromotion) return { code: 201, body: publicReceipt(
+      { id: payer.registrationId, reference: payer.reference!, creationKey: payerCreationKey, status: 'pending' },
+      quote.amountMinor + feeMinor, feeMinor, 'pending', members.map(({ name, reference }) => ({ name, reference }))) }
     return { code: 201, body: { ...preview,
       members: preview.members.map((member, i) => ({ ...member, reference: members[i].reference })),
       attemptId: attempt.id, payerReference: payer.reference,

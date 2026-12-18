@@ -27,11 +27,25 @@ export const workshopPersonSchema = z.object({
   occupation: optionalText(160),
 }).strict()
 
-export const individualRegistrationSchema = workshopPersonSchema.extend({
+const locationFields = {
   country: z.string().trim().min(2).max(80),
   province: z.string().trim().min(2).max(80),
   locality: optionalText(100),
   nickname: optionalText(80),
+}
+const publicPersonSchema = workshopPersonSchema.extend(locationFields).strict().refine(
+  value => validWorkshopLocation(value.country, value.province, value.locality),
+  { path: ['province'], message: 'Completá tu provincia y localidad.' },
+)
+export const promotionRegistrationSchema = z.object({
+  promotionCode: z.literal('2X1'),
+  people: z.tuple([publicPersonSchema, publicPersonSchema]),
+  paymentMethod: z.enum(['bank_transfer', 'mercado_pago']),
+}).strict()
+export type PublicWorkshopPerson = z.infer<typeof publicPersonSchema>
+
+export const individualRegistrationSchema = workshopPersonSchema.extend({
+  ...locationFields,
   resumeReceipts: z.array(z.object({ reference: z.string().regex(/^[A-Za-z0-9_-]{10,80}$/), accessToken: z.string().regex(/^[A-Za-z0-9_-]{43}$/) }).strict()).max(8).optional(),
   paymentDifficulty: z.boolean(),
   paymentDifficultyNotes: optionalText(1000),

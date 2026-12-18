@@ -46,6 +46,34 @@ document.addEventListener('change', event => {
   if(event.target.name === 'formaPago') { updatePaymentDescription(); return; }
   if(event.target.name === 'tieneInconveniente') updatePaymentDifficulty();
 });
+function promotionSelected(form=document.getElementById('registration')) {
+  return !!form?.querySelector('#promotion-choice:not([disabled]) [value="2x1"]:checked');
+}
+function updatePromotionForm(form, config) {
+  if (!form) return;
+  const choice=form.querySelector('#promotion-choice');
+  if (!choice) return;
+  if(config) {
+    choice.hidden=choice.disabled=!config.promotionAvailable;
+    form.dataset.cashAvailable=String(!!config.methods.on_site);
+    form.querySelector('#promotion-label').textContent='Promo 2×1 · dos personas por '+(config.baseAmountMinor/100).toLocaleString('es-AR',{style:'currency',currency:'ARS',maximumFractionDigits:0});
+  }
+  const group=promotionSelected(form);
+  form.querySelector('#primary-person-title').hidden=!group;
+  const second=form.querySelector('#second-person');
+  second.hidden=second.disabled=!group;
+  const difficulty=form.querySelector('#payment-difficulty-field');
+  difficulty.hidden=difficulty.disabled=group;
+  if (group) form.querySelector('[name="tieneInconveniente"][value="no"]').checked=true;
+  const cash=form.querySelector('[name="formaPago"][value="on_site"]');
+  cash.closest('label').hidden=group;
+  cash.disabled=group||form.dataset.cashAvailable==='false';
+  if(cash.disabled) cash.checked=false;
+  updateCountryFields('second-');
+  updatePaymentDifficulty();
+}
+document.addEventListener('workshop:configuration',event=>updatePromotionForm(document.getElementById('registration'),event.detail));
+document.addEventListener('change',event=>{if(event.target.name==='tipoInscripcion')updatePromotionForm(event.target.form);});
 function updatePaymentDifficulty() {
   const details = document.querySelector('#payment-details-field');
   const textarea = document.querySelector('#inconveniente');
@@ -70,21 +98,21 @@ function todayIso() {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 function prepareRegistrationForm() {
-  const birthDate = document.querySelector('#registration [name="fechaNacimiento"]');
-  if (birthDate) birthDate.max = todayIso();
+  for (const birthDate of document.querySelectorAll('#registration input[type=date]')) birthDate.max = todayIso();
   updateCountryFields();
+  updateCountryFields('second-');
   updatePaymentDifficulty();
   document.dispatchEvent(new Event('workshop:form-ready'));
 }
-function updateCountryFields() {
-  const country=document.querySelector('#registration [name="pais"]'); if(!country) return;
+function updateCountryFields(prefix='') {
+  const country=document.querySelector('#registration [name="'+prefix+'pais"]'); if(!country) return;
   const foreign=country.value==='otro';
   for(const [id,visible] of [['argentina-province',!foreign],['foreign-location',foreign]]) {
-    const block=document.getElementById(id);block.hidden=!visible;
+    const block=document.getElementById(prefix+id);block.hidden=!visible;
     for(const input of block.querySelectorAll('input,select')) { input.disabled=!visible;input.required=visible; }
   }
 }
-document.addEventListener('change',event=>{if(event.target.name==='pais')updateCountryFields();});
+document.addEventListener('change',event=>{if(event.target.name==='pais')updateCountryFields();else if(event.target.name==='second-pais')updateCountryFields('second-');});
 prepareRegistrationForm();
 document.addEventListener('input', event => {
   const form = event.target.closest?.('#registration');
@@ -96,27 +124,37 @@ document.addEventListener('input', event => {
 document.addEventListener('change', event => {
   if (event.target.closest?.('#registration')) delete event.target.closest('#registration').dataset.creationKey;
 });
-function validateRegistration(form) {
-  for (const input of form.querySelectorAll('input:not([type="radio"]), textarea')) input.value = input.value.trim();
+function validatePerson(form,prefix='') {
+  const field=name=>form.elements.namedItem(prefix+name);
   const namePattern = /^[\p{L}\p{M}]+(?:[ '-][\p{L}\p{M}]+)*$/u;
   for (const name of ['nombre', 'apellido']) {
-    const input = form.elements.namedItem(name);
+    const input = field(name);
     input.setCustomValidity(input.value && (!namePattern.test(input.value) || input.value.length < 2)
       ? 'Ingresá al menos dos letras, sin números ni símbolos.' : '');
   }
-  const documentNumber = form.elements.namedItem('documento');
+  const documentNumber = field('documento');
   const normalizedDocument = documentNumber.value.toUpperCase().replace(/[.\s]/g, '');
   documentNumber.setCustomValidity(documentNumber.value && !/^[A-Z0-9-]{5,20}$/.test(normalizedDocument)
     ? 'Ingresá un D.N.I válido.' : '');
-  const birthDate = form.elements.namedItem('fechaNacimiento');
+  const birthDate = field('fechaNacimiento');
   birthDate.max = todayIso();
   birthDate.setCustomValidity(birthDate.value && (birthDate.value < '1900-01-01' || birthDate.value > birthDate.max)
     ? 'Ingresá una fecha de nacimiento válida, que no sea futura.' : '');
-  const phone = form.elements.namedItem('telefono');
+  const phone = field('telefono');
   const value = phone.value;
   const digits = value.replace(/\D/g, '');
   phone.setCustomValidity(value && (!/^\+?[\d\s()-]+$/.test(value) || digits.length < 7 || digits.length > 15 || /^(\d)\1+$/.test(digits))
     ? 'Ingresá un teléfono válido con código de área.' : '');
+}
+function validateRegistration(form) {
+  for (const input of form.querySelectorAll('input:not([type="radio"]), textarea')) input.value=input.value.trim();
+  validatePerson(form);
+  if(promotionSelected(form)) {
+    validatePerson(form,'second-');
+    const first=form.elements.namedItem('documento'), second=form.elements.namedItem('second-documento');
+    const normalize=value=>value.toUpperCase().replace(/[.\s]/g,'');
+    if(first.value&&normalize(first.value)===normalize(second.value)) second.setCustomValidity('Ingresá el DNI de otra persona.');
+  }
   const reason = form.elements.namedItem('inconveniente');
   reason.setCustomValidity(form.elements.namedItem('tieneInconveniente').value === 'si' && !reason.value
     ? 'Contanos el motivo por el que necesitás ayuda para pagar.' : '');
@@ -207,6 +245,17 @@ function showRegistrationResult(form, receipt) {
   window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
   result.focus({ preventScroll: true });
 }
+function personFromForm(data,prefix='') {
+  const value=name=>data.get(prefix+name);
+  const foreign=value('pais')==='otro';
+  return {
+    firstName:value('nombre'),lastName:value('apellido'),documentNumber:value('documento'),birthDate:value('fechaNacimiento'),
+    nickname:value('apodo')||'', country:foreign?value('otroPais'):'Argentina',
+    province:foreign?value('provinciaExtranjera'):value('provincia'),locality:foreign?value('localidad'):'',
+    phone:value('telefono'),email:value('correo'),prayerGroup:value('grupo'),movement:value('mov'),
+    ecclesialState:value('estado'),occupation:value('ocupacion'),
+  };
+}
 let registrationSubmitting=false;
 document.addEventListener('submit', async event => {
   if (event.target.id !== 'registration') return;
@@ -235,14 +284,11 @@ document.addEventListener('submit', async event => {
   try {
     const response = await (window.VASErrors?.fetch||fetch)('/api/taller/inscripciones', {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'Idempotency-Key': creationKey },
-      body: JSON.stringify({
-        firstName: data.get('nombre'), lastName: data.get('apellido'), documentNumber: data.get('documento'), birthDate: data.get('fechaNacimiento'),
-        nickname: data.get('apodo') || '', resumeReceipts,
-        country: data.get('pais')==='otro' ? data.get('otroPais') : 'Argentina',
-        province: data.get('pais')==='otro' ? data.get('provinciaExtranjera') : data.get('provincia'),
-        locality: data.get('pais')==='otro' ? data.get('localidad') : '',
-        phone: data.get('telefono'), email: data.get('correo'), prayerGroup: data.get('grupo'),
-        movement: data.get('mov'), ecclesialState: data.get('estado'), occupation: data.get('ocupacion'),
+      body: JSON.stringify(promotionSelected(form) ? {
+        promotionCode:'2X1', people:[personFromForm(data),personFromForm(data,'second-')],
+        paymentMethod:String(data.get('formaPago')).startsWith('bank_transfer_')?'bank_transfer':data.get('formaPago'),
+      } : {
+        ...personFromForm(data), resumeReceipts,
         paymentDifficulty: data.get('tieneInconveniente') === 'si',
         paymentDifficultyNotes: data.get('tieneInconveniente') === 'si' ? data.get('inconveniente') : '',
         ...(data.get('tieneInconveniente') === 'no' ? { paymentMethod: String(data.get('formaPago')).startsWith('bank_transfer_') ? 'bank_transfer' : data.get('formaPago') } : {}),

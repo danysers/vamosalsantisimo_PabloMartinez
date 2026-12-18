@@ -6,7 +6,9 @@ import { z } from 'zod'
 import { limitRegistrationRequest } from '../../../../lib/registration-service'
 import { readSmallJson } from '../../../../lib/read-small-json'
 import { enrollWorkshop } from '../../../../lib/workshop-enrollment'
-import { individualRegistrationSchema } from '../../../../lib/workshop-input'
+import { getDb } from '../../../../lib/db'
+import { quoteOrCreateGroup } from '../../../../lib/workshop-admin'
+import { individualRegistrationSchema, promotionRegistrationSchema } from '../../../../lib/workshop-input'
 import { localWorkshopTestMode } from '../../../../lib/checkout-access'
 
 export const runtime = 'nodejs'
@@ -30,7 +32,17 @@ async function handlePost(request: NextRequest) {
   try {
     if (!await limitRegistrationRequest(request.headers.get('x-real-ip'))) return reply({ error: 'Demasiadas solicitudes. Intentá más tarde.' }, 429)
     let data: unknown
-    try { data = await readSmallJson(request) } catch { return reply({ error: 'Solicitud inválida.' }, 400) }
+    try { data = await readSmallJson(request, 8192) } catch { return reply({ error: 'Solicitud inválida.' }, 400) }
+    const group = promotionRegistrationSchema.safeParse(data)
+    if (group.success) {
+      const result = await quoteOrCreateGroup(getDb(), {
+        eventSlug: process.env.WORKSHOP_EVENT_SLUG, mode: 'new', people: group.data.people,
+        payerIndex: 0, paymentMethod: group.data.paymentMethod, publicPromotion: true,
+        idempotencyKey: idempotency.data,
+      }, true)
+      return reply({ ...result.body, ...(localTest && result.code < 300 ? { localTest: true } : {}),
+        ...(result.code < 300 && process.env.MP_ENVIRONMENT === 'test' ? { testMode: true } : {}) }, result.code)
+    }
     const parsed = individualRegistrationSchema.safeParse(data)
     if (!parsed.success) return reply({ error: 'Revisá los datos del formulario y volvé a intentar.' }, 400)
     const result = await enrollWorkshop({ ...parsed.data, creationKey: idempotency.data })

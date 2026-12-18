@@ -288,3 +288,6 @@ select:focus-visible{outline:2px solid var(--wine);outline-offset:4px}
 .registration-result[data-view=proof] .whatsapp-help{padding:14px;margin:14px 0}
 .registration-result[data-view=proof] .whatsapp-help strong{font-size:16px}
 @media(max-width:600px){.registration-result[data-view=proof]{width:calc(100% - 24px);padding:24px 20px;margin-top:18px}}
+
+/* Inscripción anticipada de dos personas */
+#primary-person-title,.promotion-person>legend{color:#71182c;font-size:1.1rem;font-weight:600;margin-bottom:1rem}.promotion-person{border:0;border-top:1px solid #e7c894;padding:1.25rem 0 0;margin:1.5rem 0;min-width:0}.group-member-list{margin-block:1.25rem;padding-block:1rem;border-block:1px solid #e7c894}.group-member-list ul{padding-left:1.2rem;margin:.5rem 0 0;overflow-wrap:anywhere}

@@ -1,6 +1,6 @@
 import { and, eq } from 'drizzle-orm'
 import { getDb } from '../../../../lib/db'
-import { events, workshops, workshopLots, workshopPaymentSettings } from '../../../../lib/schema'
+import { events, workshops, workshopLots, workshopPaymentSettings, workshopPromotions } from '../../../../lib/schema'
 import { checkoutConfigured } from '../../../../lib/mercado-pago-client'
 import { localWorkshopTestMode } from '../../../../lib/checkout-access'
 import { NextRequest } from 'next/server'
@@ -12,7 +12,7 @@ export async function GET(request: NextRequest) {
   const headers = { 'Cache-Control': 'no-store' }
   try {
     if (!process.env.DATABASE_URL || !process.env.WORKSHOP_EVENT_SLUG) throw new Error('Unavailable')
-    const [row] = await getDb().select({ open: workshops.registrationOpen, amountMinor: workshopLots.amountMinor,
+    const [row] = await getDb().select({ workshopId: workshops.id, open: workshops.registrationOpen, amountMinor: workshopLots.amountMinor,
       liveStartedAt: workshops.liveStartedAt,
       mp: workshopPaymentSettings.mercadoPagoEnabled, feeMinor: workshopPaymentSettings.onlineServiceFeeMinor,
       onSitePriceMinor: workshopPaymentSettings.onSitePriceMinor,
@@ -27,7 +27,13 @@ export async function GET(request: NextRequest) {
     const registrationOpen = row.open && modeReady && (localTest || process.env.REGISTRATION_EMAIL_READY === '1')
     const onlineCheckoutReady = row.mp && checkoutConfigured()
     const localPaymentPreview = localTest && localWorkshopTestMode(process.env.SITE_ORIGIN ?? '')
-    return Response.json({ registrationOpen, localTest, environment: process.env.MP_ENVIRONMENT === 'production' ? 'production' : 'test',
+    const [promotion] = await getDb().select().from(workshopPromotions).where(and(
+      eq(workshopPromotions.workshopId, row.workshopId), eq(workshopPromotions.code, '2X1'))).limit(1)
+    const now = new Date()
+    const promotionAvailable = registrationOpen && !!promotion?.active && promotion.kind === 'bundle' &&
+      promotion.bundleSize === 2 && promotion.payablePeople === 1 && (!promotion.startsAt || promotion.startsAt <= now) &&
+      (!promotion.endsAt || promotion.endsAt > now) && (row.transfer || onlineCheckoutReady || localPaymentPreview)
+    return Response.json({ promotionAvailable, registrationOpen, localTest, environment: process.env.MP_ENVIRONMENT === 'production' ? 'production' : 'test',
       baseAmountMinor: row.amountMinor, feeMinor: row.feeMinor, mercadoPagoTotalMinor: row.amountMinor + row.feeMinor,
       onSitePriceMinor: row.onSitePriceMinor,
       onlineCheckoutReady,

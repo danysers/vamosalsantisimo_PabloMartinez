@@ -269,6 +269,22 @@
   function renderState(result) {
     const root=shell(), ui=controls(); if (!ui || !root) return false;
     lastState=result;
+    let roster=root.querySelector('#group-member-list');
+    if(!roster) {
+      roster=document.createElement('div'); roster.id='group-member-list'; roster.className='group-member-list';
+      root.querySelector('#registration-reference').after(roster);
+    }
+    const members=result.groupMembers||result.members||[];
+    roster.hidden=members.length<2;
+    roster.replaceChildren();
+    if(members.length>=2) {
+      const heading=document.createElement('strong'); heading.textContent='Personas inscriptas';
+      const list=document.createElement('ul');
+      for(const member of members) {
+        const item=document.createElement('li'); item.textContent=member.name+' · '+member.reference; list.append(item);
+      }
+      roster.append(heading,list);
+    }
     if(current?.scope || emailPage()==='proof') return renderEmailState(result);
     const recovery=document.getElementById('payment-recovery'); if(recovery) recovery.hidden=true;
     if (result.deleted || result.archived) {
@@ -438,6 +454,7 @@
         testMode=config.environment==='test';
         if (note) note.textContent='Valor del taller: '+money(baseAmountMinor)+' por alias o QR, sin gastos de servicio. Pago en efectivo en el taller: '+(config.onSitePriceMinor == null ? 'precio de ventanilla a definir' : money(config.onSitePriceMinor))+'; no aplican lotes ni promociones.';
         form.querySelectorAll('[name="formaPago"]').forEach(input => { input.disabled=!config.methods[input.value.startsWith('bank_transfer_')?'bank_transfer':input.value]; });
+        document.dispatchEvent(new CustomEvent('workshop:configuration',{detail:config}));
         const hint=document.getElementById('workshop-checkout-hint');
         if (hint) hint.textContent=!config.registrationOpen ? 'Las inscripciones todavía no están habilitadas.' : testMode ? 'Mercado Pago está en modo de prueba. Usá solamente cuentas y tarjetas de prueba.'
           : 'Vas a ver el importe final antes de confirmar el pago.';
@@ -450,7 +467,7 @@
   function updateOnlinePriceDescription() {
     if (baseAmountMinor===null || !document.querySelector('#registration [name="formaPago"][value="mercado_pago"]:checked')) return;
     const description=document.getElementById('payment-method-description');
-    if (description) description.textContent='Taller '+money(baseAmountMinor)+' + gasto de plataforma '+money(onlineFeeMinor);
+    if (description) description.textContent=(document.querySelector('#promotion-choice:not([disabled]) [value="2x1"]:checked')?'Dos personas ':'Taller ')+money(baseAmountMinor)+' + gasto de plataforma '+money(onlineFeeMinor);
   }
   document.addEventListener('change',event => { if (event.target.name==='formaPago') updateOnlinePriceDescription(); });
   function showReturnRecovery() {

@@ -130,7 +130,7 @@ export function registrationAccessEmail(input:{firstName:string;code:string}) {
 export function groupPaymentEmail(input: {
   firstName: string; reference: string; payerName: string; payerReference: string;
   isPayer: boolean; memberCount: number; amountMinor: number; status: 'pending' | 'approved';
-  source: 'bank_transfer' | 'on_site'; transferAlias?: string | null;
+  source: 'bank_transfer' | 'on_site' | 'mercado_pago'; transferAlias?: string | null;
   transferProvider?: string | null; transferHolder?: string | null;
   transferDocument?: string | null; proofWhatsappE164?: string | null; proofUrl?: string
 }) {
@@ -154,6 +154,8 @@ export function groupPaymentEmail(input: {
       if (input.proofUrl) lines.push(input.proofUrl, 'No compartas este enlace.')
       if (input.proofWhatsappE164) lines.push('Si no podés subirlo, pedí ayuda por WhatsApp:', proofWhatsappUrl(input.proofWhatsappE164, input.payerReference))
       lines.push('El comprobante debe ser revisado por una persona de la organización.')
+    } else if (input.source === 'mercado_pago') {
+      lines.push('Completá el pago desde tu inscripción en Mercado Pago. Si cerraste la página, recuperá tu acceso con tu referencia y correo desde https://vamosalsantisimo.com/formacion/comprobante.')
     } else lines.push('El pago se registra en el lugar el día del taller.')
   } else {
     lines.push(`${input.payerName} figura como pagador/a del grupo. No hagas otro pago individual por esta referencia.`,

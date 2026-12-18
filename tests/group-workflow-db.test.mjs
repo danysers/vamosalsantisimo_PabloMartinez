@@ -141,5 +141,38 @@ test('admin pricing and group charges integrate with allocations, email and QR',
       operatorId, note: 'Efectivo grupal recibido', manualReference: 'TEST-CASH' })
     assert.equal(secondVerified.code, 200, JSON.stringify(secondVerified.body))
     assert.equal(secondVerified.body.accreditedPeople, 2)
+
+    const promo2x1 = { type: 'promotion', code: '2X1', kind: 'bundle', active: true,
+      bundleSize: 2, payablePeople: 1, startsAt: null, endsAt: null }
+    assert.equal((await admin.updateWorkshopPricing(db, { eventSlug: slug, operatorId, change: promo2x1 })).code, 200)
+    process.env.MP_ENVIRONMENT = 'test'
+    process.env.MP_CHECKOUT_ENABLED = '1'
+    process.env.MP_ACCESS_TOKEN = 'fake-test-token'
+    process.env.MP_SELLER_USER_ID = '1'
+    process.env.MP_APPLICATION_ID = '1'
+    await pool.query('UPDATE workshop_payment_settings SET mercado_pago_enabled=true WHERE workshop_id=$1',[workshopId])
+    for (const [index, paymentMethod] of ['bank_transfer', 'mercado_pago'].entries()) {
+      const pair = ['Elena','Beatriz'].map((firstName,i) => ({ firstName, lastName:'Promocion',
+        documentNumber: '400000'+index+i, phone: '37040000'+index+i,
+        email: 'promo-'+index+i+'@example.invalid', birthDate:'1990-04-15', ecclesialState:'laico',
+        country:'Argentina', province:'Formosa', nickname:'', locality:'' }))
+      const publicDraft = { eventSlug:slug, publicPromotion:true, mode:'new', people:pair, payerIndex:0,
+        paymentMethod, idempotencyKey:randomUUID() }
+      assert.equal((await admin.quoteOrCreateGroup(db,{...publicDraft,paymentMethod:'on_site'},true)).code,409)
+      const result = await admin.quoteOrCreateGroup(db,publicDraft,true)
+      assert.equal(result.code,201,JSON.stringify(result.body))
+      assert.equal(result.body.members.length,2)
+      assert.equal(result.body.baseAmountMinor,1_200_000)
+      assert.equal(result.body.amountMinor,1_200_000+(paymentMethod==='mercado_pago'?125_000:0))
+      const replay = await admin.quoteOrCreateGroup(db,publicDraft,true)
+      assert.equal(replay.code,200)
+      assert.equal(replay.body.paymentAccessToken,result.body.paymentAccessToken)
+      const members = await pool.query(`SELECT a.due_amount_minor,p.external_reference,p.provider_fee_minor,i.province
+        FROM payment_attempts p JOIN payment_allocations a ON a.attempt_id=p.id
+        JOIN registration_intakes i ON i.registration_id=a.registration_id WHERE p.idempotency_key=$1`,[publicDraft.idempotencyKey])
+      assert.deepEqual(members.rows.map(row=>row.due_amount_minor).sort((a,b)=>a-b),[0,1_200_000])
+      assert.ok(members.rows.every(row=>row.province==='Formosa'))
+      if(paymentMethod==='mercado_pago') assert.ok(members.rows.every(row=>row.external_reference && row.provider_fee_minor===125_000))
+    }
   } finally { await pool.end() }
 })

@@ -197,6 +197,10 @@ export async function workshopPaymentStatus(access: Access, refresh = true) {
     (SELECT count(*)::int FROM payment_allocations WHERE attempt_id=${attempt.id}) AS members,
     EXISTS(SELECT 1 FROM payment_allocations a JOIN payment_attempts p ON p.id=a.attempt_id
       WHERE a.registration_id=${attempt.registration_id} AND p.id<>${attempt.id} AND p.superseded_by_admin IS NULL AND p.status IN ('created','pending','approved')) AS other_active`)
+  const groupMembers = Number(eligibility.rows[0]?.members) > 1 && !attempt.historical
+    ? (await getDb().execute(sql`SELECT r.name,r.reference FROM payment_allocations a
+        JOIN registrations r ON r.id=a.registration_id WHERE a.attempt_id=${attempt.id} ORDER BY (r.id=${attempt.registration_id}) DESC,r.name`)).rows
+    : []
   const profile = await getDb().execute(sql`SELECT i.nickname,w.starts_at FROM registration_intakes i
     JOIN registrations r ON r.id=i.registration_id JOIN workshops w ON w.id=r.workshop_id WHERE r.id=${attempt.registration_id}`)
   const registrationCard = null // Ventanilla no entrega un volante 3D, ni siquiera antes del pago.
@@ -226,7 +230,7 @@ export async function workshopPaymentStatus(access: Access, refresh = true) {
     }
   }
   return { reference: attempt.reference, status: attempt.status, registrationStatus: attempt.registration_status,
-    attemptId: attempt.id, accreditationBlocked: attempt.accreditation_blocked, paymentMethod: attempt.source, proofSubmitted: !!proof.rows[0],
+    groupMembers, attemptId: attempt.id, accreditationBlocked: attempt.accreditation_blocked, paymentMethod: attempt.source, proofSubmitted: !!proof.rows[0],
     canChangeMethod: !attempt.admin_change_id && !attempt.historical && !proof.rows[0] && ['mercado_pago','bank_transfer','on_site'].includes(attempt.source) && attempt.registration_status === 'pending' && ['pending','created','rejected','cancelled'].includes(attempt.status) &&
       Number(eligibility.rows[0]?.members) === 1 && !eligibility.rows[0]?.other_active && attempt.paid_amount_minor === 0,
     onlineCheckoutReady: !!settings?.mercadoPagoEnabled && checkoutConfigured(),
