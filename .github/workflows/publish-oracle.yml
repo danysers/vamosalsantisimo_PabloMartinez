@@ -58,7 +58,7 @@ jobs:
           jq -r '.Results[].Vulnerabilities[]? | [.Severity, .VulnerabilityID, .PkgName, .InstalledVersion, (.FixedVersion // "")] | @tsv' trivy-runtime.json
           jq -e 'all(.Results[].Vulnerabilities[]?; .Severity != "HIGH" and .Severity != "CRITICAL")' trivy-runtime.json
       - name: Publish verified image
-        if: github.ref == 'refs/heads/main' || (inputs.panel_only && github.ref == 'refs/heads/codex/admin-payment-switch-errors')
+        if: github.ref == 'refs/heads/main' || (inputs.panel_only && (github.ref == 'refs/heads/codex/admin-payment-switch-errors' || github.ref == 'refs/heads/codex/workshop-certificates'))
         run: |
           docker push ghcr.io/danysers/vamosalsantisimo-pablomartinez:${{ github.sha }}
           if [ "${{ github.ref }}" = "refs/heads/main" ]; then

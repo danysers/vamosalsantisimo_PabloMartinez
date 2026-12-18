@@ -42,6 +42,9 @@ if (process.env.WORKSHOP_DRIVE_WORKER_ENABLED === '1') {
 if (process.env.APP_SURFACE !== 'panel' && process.env.SPONSOR_SYNC_ENABLED === '1') {
   launch(['scripts/sponsor-sync-worker.mjs'])
 }
+if (process.env.APP_SURFACE === 'panel' && process.env.CERTIFICATES_ENABLED === '1') {
+  launch(['scripts/certificate-worker.mjs'])
+}
 launch(['server.js'])
 process.on('SIGTERM', () => stop(0))
 process.on('SIGINT', () => stop(0))

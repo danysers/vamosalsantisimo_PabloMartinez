@@ -61,10 +61,18 @@ try {
   docker('exec',publicApp,'node','--input-type=module','-e',alertCheck.replace('send:async()=>{}', 'send:async()=>process.exit(2)')
     .replace("result!=='sent'", "result!=='cooldown'"))
   docker('run','--rm','-d','--name',panel,...shared,'-e','APP_SURFACE=panel','-e','BETTER_AUTH_URL=http://localhost:3000',
-    '-e',`BETTER_AUTH_SECRET=${secret}`,image)
+    '-e',`BETTER_AUTH_SECRET=${secret}`,'-e','CERTIFICATES_ENABLED=1',image)
   const panelBase=port(panel)
   await waitReady(panelBase,'/admin')
   assert.equal((await fetch(panelBase+'/formacion')).status,404)
+  assert.equal((await fetch(panelBase+'/api/admin/certificados/procesar',{method:'POST'})).status,404)
+  docker('exec',panel,'node','--input-type=module','-e',`import fs from 'node:fs';
+    import {certificateWorkerToken} from './lib/certificate-worker-auth.mjs';
+    if(fs.existsSync('/app/assets/certificates/approved.png'))throw Error('Private certificate artwork leaked into public image');
+    if(fs.statSync('/app/assets/certificates/LibreCaslonText-Regular.ttf').size<10000)throw Error('Certificate font missing');
+    const r=await fetch('http://127.0.0.1:3000/api/admin/certificados/procesar',{method:'POST',headers:{'x-certificate-worker-token':certificateWorkerToken(process.env.BETTER_AUTH_SECRET)}});
+    if(r.status!==200||(await r.json()).worked!==false)throw Error('Certificate worker endpoint failed');`)
+
   const login=await fetch(panelBase+'/api/auth/sign-in/username',{method:'POST',headers:{origin:'http://localhost:3000','content-type':'application/json'},
     body:JSON.stringify({username:'nonexistent_smoke_user',password:'invalid-test-password'})})
   assert.equal(login.status,401,'auth runtime must load successfully and reject invalid credentials')

@@ -37,3 +37,7 @@ __pycache__/
 
 # Generated deployment payload; regenerate from notifications/settlement-alerts.
 /notifications/settlement-alerts/compose.generated.yaml
+
+# Certificate artwork contains the supplied real signature; private panel mount only.
+/assets/certificates/approved.png
+/tmp/pdfs/

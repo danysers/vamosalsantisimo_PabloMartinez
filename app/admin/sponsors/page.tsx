@@ -4,6 +4,7 @@ import { headers } from 'next/headers'
 import { notFound, redirect } from 'next/navigation'
 import { NextRequest } from 'next/server'
 import { authorizeOperator } from '../../../lib/admin-api'
+import { canAccessRehearsal } from '../../../lib/admission-rehearsal'
 import { getDb } from '../../../lib/db'
 import { events, workshopSponsors } from '../../../lib/schema'
 import { matchOriginalSponsor, originalSponsors, sponsorMediaFilename } from '../../../lib/sponsor-catalog.mjs'
@@ -39,7 +40,7 @@ export default async function SponsorsPage() {
       matchOriginalSponsor(row.brandName, legacyKey)?.image ?? null }))
 
   return <AdminWorkspace title="Sponsors" description="Cargá los datos privados de contacto y el logo de cada sponsor del taller."
-    section="sponsors" role={access.role} canManageWorkshop={false} canAccessSponsors>
+    section="sponsors" role={access.role} canManageWorkshop={false} canAccessSponsors canRehearse={await canAccessRehearsal(access)}>
     <p className="admin-context-note">Podés completar la ficha de una marca que ya aparece en la web, usando su logo actual. El enlace de la marca se publica en la web. El contacto y el texto del día quedan privados.</p>
     <SponsorsPanel sponsors={rows} missing={missing} />
   </AdminWorkspace>
