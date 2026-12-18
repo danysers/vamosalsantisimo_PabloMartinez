@@ -14,6 +14,7 @@ export async function POST(request: NextRequest) {
   try {
     const access = await authorizeRehearsal(request)
     if ('response' in access) return access.response
+    if (process.env.ADMISSION_SCAN_ENABLED === '1') return privateReply({ error: 'Usá el módulo de ingreso oficial.' }, 409)
     if (!request.headers.get('content-type')?.toLowerCase().startsWith('application/json')) return privateReply({ error: 'Solicitud inválida.' }, 400)
     const parsed = requestBody.safeParse(await readSmallJson(request, 1024).catch(() => null))
     if (!parsed.success) return privateReply({ error: 'Revisá los datos y volvé a intentar.' }, 400)

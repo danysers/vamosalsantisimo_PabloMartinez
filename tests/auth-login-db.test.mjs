@@ -16,7 +16,8 @@ test('bounded auth requests preserve login, origin checks and session revocation
   const eventSlug = `sponsors-${username}`
   const checkoutKey = randomBytes(32).toString('base64url')
   const base = 'http://localhost:31633'
-  let server
+  let server,liveServer
+  const authSecret=randomBytes(32).toString('hex')
   try {
     await pool.query('INSERT INTO "user" (id,name,email,email_verified,username,role) VALUES ($1,$2,$3,true,$4,$5)',
       [id, 'Security test', `${username}@example.invalid`, username, 'admin'])
@@ -24,7 +25,7 @@ test('bounded auth requests preserve login, origin checks and session revocation
       [randomUUID(), id, 'credential', await hashPassword(password)])
     server = spawn(process.execPath, ['node_modules/next/dist/bin/next', 'start', '-p', '31633'], {
       stdio: 'ignore', windowsHide: true, env: { ...process.env, APP_SURFACE: 'panel',
-        BETTER_AUTH_URL: base, BETTER_AUTH_SECRET: randomBytes(32).toString('hex'), TRUST_REVERSE_PROXY: '0',
+        BETTER_AUTH_URL: base, BETTER_AUTH_SECRET: authSecret, TRUST_REVERSE_PROXY: '0', ADMISSION_SCAN_ENABLED: '0',
         WORKSHOP_EVENT_SLUG: eventSlug, DRIVE_OAUTH_CLIENT_ID: '', WORKSHOP_CHECKOUT_TOKEN_KEY: checkoutKey },
     })
     let ready = false
@@ -129,6 +130,40 @@ test('bounded auth requests preserve login, origin checks and session revocation
     const unchanged = await pool.query('SELECT id,status,updated_at FROM registrations WHERE id=$1', [registration.id])
     assert.deepEqual(unchanged.rows[0], registration)
     assert.equal((await pool.query('SELECT count(*)::int AS count FROM check_ins WHERE registration_id=$1', [registration.id])).rows[0].count, 0)
+    await pool.query("UPDATE workshops SET live_started_at=now()-interval '1 hour' WHERE id=$1",[workshop.id])
+    const liveBase='http://localhost:31686'
+    liveServer=spawn(process.execPath,['node_modules/next/dist/bin/next','start','-p','31686'],{
+      stdio:'ignore',windowsHide:true,env:{...process.env,APP_SURFACE:'panel',BETTER_AUTH_URL:liveBase,
+        BETTER_AUTH_SECRET:authSecret,TRUST_REVERSE_PROXY:'0',ADMISSION_SCAN_ENABLED:'1',
+        WORKSHOP_EVENT_SLUG:eventSlug,WORKSHOP_CHECKOUT_TOKEN_KEY:checkoutKey},
+    })
+    let liveReady=false
+    for(let i=0;i<100;i++){
+      try{if((await fetch(liveBase+'/admin')).ok){liveReady=true;break}}catch{}
+      await new Promise(resolve=>setTimeout(resolve,100))
+    }
+    assert.ok(liveReady)
+    const live=(body,origin=liveBase,sessionCookie=cookie)=>fetch(liveBase+'/api/admin/ingreso',{
+      method:'POST',headers:{'content-type':'application/json',origin,cookie:sessionCookie},body:JSON.stringify(body),
+    })
+    assert.equal((await live({action:'search',query:'Perez'},liveBase,'')).status,401)
+    assert.equal((await live({action:'search',query:'Perez'},'https://other.example')).status,403)
+    const official=await fetch(liveBase+'/admin/ingreso-prueba',{headers:{cookie}})
+    assert.equal(official.status,200)
+    assert.ok((await official.text()).includes('Asistencia oficial'))
+    for(const find of [{action:'scan',qr},{action:'scan',qr:printedQr},{action:'search',query:'Perez Maria'},{action:'search',query:'28.123.456'}]){
+      const found=await live(find)
+      assert.equal(found.status,200)
+      assert.deepEqual((await found.json()).attendees,[{id:registration.id,name:'María Pérez',documentLastFour:'3456',present:false,eligible:true}])
+    }
+    assert.equal((await pool.query('SELECT count(*)::int AS count FROM check_ins WHERE registration_id=$1',[registration.id])).rows[0].count,0,'scan only locates')
+    const officialMarks=await Promise.all([live({action:'present',id:registration.id}),live({action:'present',id:registration.id})])
+    for(const mark of officialMarks){assert.equal(mark.status,200);assert.equal((await mark.json()).attendee.present,true)}
+    assert.equal((await pool.query('SELECT count(*)::int AS count FROM check_ins WHERE registration_id=$1',[registration.id])).rows[0].count,1)
+    assert.equal((await (await live({action:'scan',qr})).json()).attendees[0].present,true)
+    const legacy=await fetch(liveBase+'/api/admin/ingreso-prueba',{method:'POST',headers:{...headers,origin:liveBase,cookie},body:JSON.stringify({action:'search',query:'Perez'})})
+    assert.equal(legacy.status,409)
+
     const crossOrigin = await fetch(base + '/api/auth/sign-out', {
       method: 'POST', headers: { ...headers, cookie, origin: 'https://attacker.invalid' }, body: '{}',
     })
@@ -153,6 +188,7 @@ test('bounded auth requests preserve login, origin checks and session revocation
       assert.ok(responses.filter(response => response.status === 429).every(response => Number(response.headers.get('retry-after')) > 0))
     }
   } finally {
+    liveServer?.kill()
     server?.kill()
     await pool.end()
   }

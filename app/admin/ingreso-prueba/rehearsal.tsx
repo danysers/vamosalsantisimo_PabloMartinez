@@ -5,19 +5,20 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { RehearsalAttendee } from '../../../lib/admission-rehearsal'
 import styles from './rehearsal.module.css'
 
-async function send(body: object) {
-  const response = await fetch('/api/admin/ingreso-prueba', {
+type Attendee = RehearsalAttendee & { eligible?: boolean }
+async function send(body: object, live: boolean) {
+  const response = await fetch(live ? '/api/admin/ingreso' : '/api/admin/ingreso-prueba', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   })
-  const payload: { error?: string; attendees?: RehearsalAttendee[]; attendee?: RehearsalAttendee } = await response.json()
+  const payload: { error?: string; attendees?: Attendee[]; attendee?: Attendee } = await response.json()
   if (!response.ok) throw new Error(payload.error || 'No pudimos completar la acción.')
   return payload
 }
 
-export default function AdmissionRehearsal() {
+export default function AdmissionRehearsal({ live = false }: { live?: boolean }) {
   const [query, setQuery] = useState('')
-  const [matches, setMatches] = useState<RehearsalAttendee[]>([])
-  const [selected, setSelected] = useState<RehearsalAttendee | null>(null)
+  const [matches, setMatches] = useState<Attendee[]>([])
+  const [selected, setSelected] = useState<Attendee | null>(null)
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const [camera, setCamera] = useState(false)
@@ -52,7 +53,7 @@ export default function AdmissionRehearsal() {
     stopCamera()
     clearResult()
     try {
-      const { attendees = [] } = await send(lookup)
+      const { attendees = [] } = await send(lookup, live)
       if (attendees.length === 1) setSelected(attendees[0])
       else if (attendees.length > 1) setMatches(attendees)
       else if (lookup.action === 'scan') {
@@ -96,12 +97,12 @@ export default function AdmissionRehearsal() {
   }
 
   async function markPresent() {
-    if (!selected || selected.present || pending.current) return
+    if (!selected || selected.present || selected.eligible === false || pending.current) return
     pending.current = true
     setBusy(true)
     setMessage('')
     try {
-      const { attendee } = await send({ action: 'present', id: selected.id })
+      const { attendee } = await send({ action: 'present', id: selected.id }, live)
       if (attendee) setSelected(attendee)
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'No pudimos guardar. Volvé a intentar.')
@@ -118,7 +119,8 @@ export default function AdmissionRehearsal() {
     {selected ? <section className={styles.card} aria-label="Persona localizada">
       <h2 ref={result} tabIndex={-1}>{selected.name}</h2>
       {selected.documentLastFour && <p>DNI terminado en {selected.documentLastFour}</p>}
-      {selected.present ? <p className={styles.confirmed} role="status"><Check aria-hidden="true" /> Vino · Prueba</p>
+      {selected.present ? <p className={styles.confirmed} role="status"><Check aria-hidden="true" /> {live ? 'Vino' : 'Vino · Prueba'}</p>
+        : selected.eligible === false ? <p className={styles.notice} role="status">Acreditación pendiente. Derivá a recepción para verificar el pago o la autorización.</p>
         : <button className={styles.primary} type="button" onClick={markPresent} disabled={busy}><Check aria-hidden="true" /> {busy ? 'Guardando…' : 'Vino'}</button>}
       <button type="button" onClick={nextPerson} disabled={busy}>{selected.present ? 'Siguiente persona' : 'Volver a buscar'}</button>
     </section> : <section className={styles.card} aria-label="Identificar a la persona">
@@ -140,7 +142,8 @@ export default function AdmissionRehearsal() {
         <button type="button" onClick={() => setSelected(attendee)}>
           <strong>{attendee.name}</strong>
           {attendee.documentLastFour && <small>DNI terminado en {attendee.documentLastFour}</small>}
-          {attendee.present && <small>Ya marcado en la prueba</small>}
+          {live && !attendee.present && attendee.eligible === false && <small>Acreditación pendiente</small>}
+          {attendee.present && <small>{live ? 'Ya ingresó' : 'Ya marcado en la prueba'}</small>}
         </button>
       </li>)}</ul>
     </section>}

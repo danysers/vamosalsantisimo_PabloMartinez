@@ -162,10 +162,11 @@ export function verifyManualPayment(db: Db, input: {
   })
 }
 
-export function admitAccreditation(db: Db, input: { qrValue: string; eventSlug: string; operatorId: string; entryPoint: string }): Promise<Result> {
+export function admitAccreditation(db: Db, input: ({ qrValue: string } | { registrationId: string }) & { eventSlug: string; operatorId: string; entryPoint: string }): Promise<Result> {
   let tokenHash: string | undefined
-  const reference = registrationQrReference(input.qrValue)
-  try { if (!reference) tokenHash = hashAccreditationQr(input.qrValue) } catch { return Promise.resolve({ code: 400, body: { error: 'El código QR no tiene un formato válido.' } }) }
+  const qrValue = 'qrValue' in input ? input.qrValue : undefined
+  const reference = qrValue ? registrationQrReference(qrValue) : null
+  try { if (qrValue && !reference) tokenHash = hashAccreditationQr(qrValue) } catch { return Promise.resolve({ code: 400, body: { error: 'El código QR no tiene un formato válido.' } }) }
   return db.transaction(async tx => {
     if (reference) {
       const registrationsFound = await tx.execute(sql`SELECT r.id,r.reference,r.creation_key,r.name,r.status,
@@ -173,7 +174,7 @@ export function admitAccreditation(db: Db, input: { qrValue: string; eventSlug: 
         FROM registrations r JOIN workshops w ON w.id=r.workshop_id JOIN events e ON e.id=w.event_id
         WHERE r.reference=${reference} AND e.slug=${input.eventSlug} AND r.deleted_at IS NULL AND r.archived_at IS NULL AND registration_is_current(r.id)`)
       const registration = registrationsFound.rows[0]
-      if (!registration || !verifyRegistrationQr(input.qrValue, String(registration.id), reference, String(registration.creation_key))) {
+      if (!registration || !verifyRegistrationQr(qrValue!, String(registration.id), reference, String(registration.creation_key))) {
         return { code: 404, body: { result: 'unknown', error: 'QR no reconocido.' } }
       }
       if (!registration.active_token_hash) {
@@ -186,15 +187,17 @@ export function admitAccreditation(db: Db, input: { qrValue: string; eventSlug: 
     }
     const found = await tx.execute(sql`
       SELECT c.id AS credential_id,c.registration_id,c.reason,c.revoked_at,c.expires_at,
-        r.status,r.name,r.reference,registration_has_approved_payment(r.id) AS paid,
+        r.status,r.name,r.reference,r.accreditation_blocked,registration_has_approved_payment(r.id) AS paid,
         a.status AS assistance_status,(fw.registration_id IS NOT NULL) AS waived
       FROM accreditation_credentials c JOIN registrations r ON r.id=c.registration_id
       JOIN workshops w ON w.id=r.workshop_id JOIN events e ON e.id=w.event_id
       LEFT JOIN assistance_requests a ON a.registration_id=r.id
       LEFT JOIN fee_waivers fw ON fw.registration_id=r.id AND fw.revoked_at IS NULL
-      WHERE c.token_hash=${tokenHash} AND e.slug=${input.eventSlug}
+      WHERE ${'registrationId' in input
+        ? sql`r.id=${input.registrationId} AND w.live_started_at IS NOT NULL AND c.revoked_at IS NULL`
+        : sql`c.token_hash=${tokenHash}`} AND e.slug=${input.eventSlug}
         AND r.deleted_at IS NULL AND r.archived_at IS NULL AND registration_is_current(r.id)
-      FOR UPDATE OF c,r
+      ORDER BY c.version DESC LIMIT 1 FOR UPDATE OF c,r
     `)
     const row = found.rows[0] as {
       credential_id: string; registration_id: string; reason: string; revoked_at: Date | null; expires_at: Date;
@@ -206,7 +209,7 @@ export function admitAccreditation(db: Db, input: { qrValue: string; eventSlug: 
     }
     const currentEligibility = row.reason === 'paid' ? row.paid : row.reason === 'assistance_approved' ? row.assistance_status === 'approved' : row.waived
     const result = row.revoked_at ? 'revoked' : new Date(row.expires_at) <= new Date() ? 'expired'
-      : row.status !== 'confirmed' || !currentEligibility ? 'not_eligible' : null
+      : row.status !== 'confirmed' || row.accreditation_blocked || !currentEligibility ? 'not_eligible' : null
     if (result) {
       await tx.insert(admissionScans).values({ credentialId: row.credential_id, scannedBy: input.operatorId, result, entryPoint: input.entryPoint || null })
       return { code: 409, body: { result, error: 'Esta acreditación no es válida para ingresar.' } }

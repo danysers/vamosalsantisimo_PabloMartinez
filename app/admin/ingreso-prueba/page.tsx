@@ -11,6 +11,7 @@ export const metadata = { title: 'Prueba de ingreso | Taller de Pablo Martínez'
 
 export default async function RehearsalPage() {
   if (process.env.APP_SURFACE !== 'panel') notFound()
+  if (process.env.ADMISSION_SCAN_ENABLED === '1') redirect('/admin/ingreso')
   const access = await authorizeRehearsal(new NextRequest(new URL('/admin/ingreso-prueba', process.env.BETTER_AUTH_URL || 'http://localhost'),
     { headers: await headers() }), false)
   if ('response' in access) {
