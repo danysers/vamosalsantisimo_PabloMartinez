@@ -155,7 +155,8 @@ export function groupPaymentEmail(input: {
       if (input.proofWhatsappE164) lines.push('Si no podés subirlo, pedí ayuda por WhatsApp:', proofWhatsappUrl(input.proofWhatsappE164, input.payerReference))
       lines.push('El comprobante debe ser revisado por una persona de la organización.')
     } else if (input.source === 'mercado_pago') {
-      lines.push('Completá el pago desde tu inscripción en Mercado Pago. Si cerraste la página, recuperá tu acceso con tu referencia y correo desde https://vamosalsantisimo.com/formacion/comprobante.')
+      lines.push('Completá el pago desde tu inscripción en Mercado Pago. Si cerraste la página, recuperá tu acceso con tu referencia y correo:',
+        'https://vamosalsantisimo.com/formacion/inscripcion?reference='+encodeURIComponent(input.payerReference))
     } else lines.push('El pago se registra en el lugar el día del taller.')
   } else {
     lines.push(`${input.payerName} figura como pagador/a del grupo. No hagas otro pago individual por esta referencia.`,

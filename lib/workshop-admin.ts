@@ -245,7 +245,8 @@ export async function quoteOrCreateGroup(db: Db, input: GroupDraft & { eventSlug
     const workshop = await lockWorkshop(tx, input.eventSlug, true)
     if (!workshop) return invalid('Taller no encontrado.', 404)
     if (new Date(workshop.starts_at) <= new Date()) return invalid('El taller ya comenzó.', 409)
-    if (create && (!workshop.registration_open || process.env.REGISTRATION_EMAIL_READY !== '1')) {
+    if (create && (!workshop.registration_open || (process.env.REGISTRATION_EMAIL_READY !== '1' &&
+      !(input.publicPromotion && localWorkshopTestMode(process.env.SITE_ORIGIN ?? ''))))) {
       return invalid('Las inscripciones aún están cerradas.', 503)
     }
     if (input.publicPromotion && (input.mode !== 'new' || input.people?.length !== 2 || input.payerIndex !== 0 || input.paymentMethod === 'on_site' ||
