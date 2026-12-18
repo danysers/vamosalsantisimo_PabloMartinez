@@ -83,7 +83,7 @@ test('registration validates typed fields and submits only to the gated workshop
   assert.match(html, /name="fechaNacimiento" type="date" autocomplete="bday" min="1900-01-01" required/)
   assert.match(html, /name="documento"[^>]*required/)
   assert.match(html, /<label>DNI \/ documento \*<input name="documento"[^>]*required[^>]*><\/label><label>Apodo \(opcional\)/)
-  assert.match(script, /documentNumber: data\.get\('documento'\)/)
+  assert.match(script, /documentNumber:\s*value\('documento'\)/)
   assert.doesNotMatch(html, /name="edad"/)
   assert.match(html, /name="telefono" type="tel"[^>]*placeholder="Ej\.: 370 4123456"/)
   assert.doesNotMatch(html, /phone-hint|Incluí la característica/)
