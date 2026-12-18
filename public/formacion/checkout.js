@@ -269,21 +269,19 @@
   function renderState(result) {
     const root=shell(), ui=controls(); if (!ui || !root) return false;
     lastState=result;
-    let roster=root.querySelector('#group-member-list');
-    if(!roster) {
-      roster=document.createElement('div'); roster.id='group-member-list'; roster.className='group-member-list';
-      root.querySelector('#registration-reference').after(roster);
-    }
-    const members=result.groupMembers||result.members||[];
-    roster.hidden=members.length<2;
-    roster.replaceChildren();
-    if(members.length>=2) {
-      const heading=document.createElement('strong'); heading.textContent='Personas inscriptas';
-      const list=document.createElement('ul');
-      for(const member of members) {
-        const item=document.createElement('li'); item.textContent=member.name+' · '+member.reference; list.append(item);
+    const roster=root.querySelector('#group-member-list');
+    if(roster) {
+      const members=result.groupMembers||result.members||[];
+      roster.hidden=members.length<2;
+      roster.replaceChildren();
+      if(members.length>=2) {
+        const heading=document.createElement('strong'); heading.textContent='Personas inscriptas';
+        const list=document.createElement('ul');
+        for(const member of members) {
+          const item=document.createElement('li'); item.textContent=member.name+' · '+member.reference; list.append(item);
+        }
+        roster.append(heading,list);
       }
-      roster.append(heading,list);
     }
     if(current?.scope || emailPage()==='proof') return renderEmailState(result);
     const recovery=document.getElementById('payment-recovery'); if(recovery) recovery.hidden=true;

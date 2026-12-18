@@ -14,7 +14,7 @@ test('the configured online surcharge is itemized; alias, QR and on-site have no
   assert.match(checkout, /note\.textContent='Valor del taller: '\+money\(baseAmountMinor\)/)
   assert.match(checkout, /onlineFeeMinor=config\.feeMinor/)
   assert.match(checkout, /\[name="formaPago"\]\[value="mercado_pago"\]:checked/)
-  assert.match(checkout, /description\.textContent='Taller '\+money\(baseAmountMinor\)\+' \+ gasto de plataforma '\+money\(onlineFeeMinor\)/)
+  assert.match(checkout, /description\.textContent=.*'Dos personas ':'Taller '\)\+money\(baseAmountMinor\)\+' \+ gasto de plataforma '\+money\(onlineFeeMinor\)/)
   assert.doesNotMatch(checkout, /gasto de plataforma '\+money\(onlineFeeMinor\)\+' = '/)
   assert.doesNotMatch(form, /name="formaPago"[^>]*disabled/)
   for (const method of ['mercado_pago', 'bank_transfer_alias', 'bank_transfer_qr', 'on_site']) {

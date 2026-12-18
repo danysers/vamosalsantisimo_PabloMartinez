@@ -17,7 +17,7 @@ test('workshop navigation, CSS and HTML preload reuse one identical full-quality
   for (const page of ['', 'inscripcion', 'pago', 'comprobante', 'acreditacion', 'contacto', 'recursos', 'preguntas-frecuentes']) {
     const html = await readFile(source('formacion/' + (page ? page + '/' : '') + 'index.html'), 'utf8')
     assert.ok(html.includes(`rel="preload" as="image" href="${portrait}"`), page)
-    assert.ok(html.includes('/formacion/app.js?v=20261106-seo-portrait'), 'new navigation script must replace any cached previous version')
+    assert.ok(html.includes('/formacion/app.js?v=20261218-promo2x1'), 'new navigation script must replace any cached previous version')
   }
 })
 
