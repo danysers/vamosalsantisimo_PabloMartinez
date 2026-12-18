@@ -93,7 +93,10 @@ export default function AdmissionRehearsal({ live = false }: { live?: boolean })
 
   function onSearch(event: FormEvent) {
     event.preventDefault()
-    if (query.trim().length >= 2) void runLookup({ action: 'search', query: query.trim() })
+    const value = query.trim()
+    if (value.length < 2) return
+    if (live && /^(?:VAS1\.|VASR1\.)/.test(value)) void runLookup({ action: 'scan', qr: value })
+    else void runLookup({ action: 'search', query: value })
   }
 
   async function markPresent() {
